@@ -7,6 +7,8 @@ const { logActivity } = require("../lib/activityLog");
 const { getTenantSettings } = require("../lib/settings");
 const { currentTenantId, prismaRaw } = require("../lib/db");
 
+const { validTimeZone } = require("../lib/days");
+
 const router = express.Router();
 router.use(requireAuth);
 
@@ -80,6 +82,7 @@ const settingsSchema = z.object({
   variableWeightWeightLength: z.coerce.number().int().min(1).optional(),
   variableWeightDecimals: z.coerce.number().int().min(0).max(6).optional(),
   variableWeightUnit: z.string().optional(),
+  timezone: z.string().refine(validTimeZone, "Unknown time zone").optional(),
 });
 
 // Keep the (large) invoice layout out of the activity log

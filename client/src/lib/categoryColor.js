@@ -36,7 +36,33 @@ export function categoryColor(category) {
   return COLOR_OPTIONS[COLOR_KEYS[hash % COLOR_KEYS.length]];
 }
 
-// The color a product's label uses: the one picked for it, else the automatic one.
+// Colors picked for categories in the category list: { "Beef": "red", ... }. Set by the pages
+// that load the list, so every product label follows its category's color.
+let picked = {};
+export function setCategoryColors(categories) {
+  picked = Object.fromEntries((categories || []).filter((cat) => cat.color).map((cat) => [cat.name, cat.color]));
+}
+
+// The color for a category: the one picked in the category list, else an automatic one
+export function colorForCategory(category) {
+  return COLOR_OPTIONS[picked[category]] || categoryColor(category);
+}
+
+// The color a product's label uses: the one picked for the product, else its category's.
 export function productColor(product) {
-  return COLOR_OPTIONS[product?.color] || categoryColor(product?.category);
+  return COLOR_OPTIONS[product?.color] || colorForCategory(product?.category);
+}
+
+// [["Beef", [products...]], ["Chicken", [...]]], in the category list's order when given
+export function groupByCategory(products, categories) {
+  const groups = new Map();
+  for (const cat of categories || []) groups.set(cat.name, []);
+  for (const p of products) {
+    const key = p.category || "Other";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  }
+  const out = [...groups.entries()].filter(([, list]) => list.length);
+  if (!categories) out.sort(([a], [b]) => a.localeCompare(b));
+  return out;
 }

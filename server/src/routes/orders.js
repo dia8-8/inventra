@@ -5,7 +5,8 @@ const { requireAuth, requirePermission, requireAnyPermission, requireFeature } =
 const { getTenantSettings } = require("../lib/settings");
 const { logActivity } = require("../lib/activityLog");
 const { Prisma } = require("@prisma/client");
-const { computeOrderTaxes, round2 } = require("../lib/tax");
+const { createOrder, priceOrder, OrderError } = require("../lib/orderService");
+const { isDay, toDate, fromDate } = require("../lib/days");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -103,22 +104,20 @@ const createSchema = z.object({
   discount: z.coerce.number().nonnegative().default(0),
   deliveryFee: z.coerce.number().nonnegative().default(0),
   notes: z.string().optional().nullable(),
+  deliveryDate: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => v || null)
+    .refine((v) => v === null || isDay(v), { message: "Pick a valid delivery date" }),
+  deliveryTime: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .nullable()
+    .transform((v) => v || null),
 });
-
-// Works out the totals of an order: subtotal, the tax charged under the company's current
-// tax list, and the final total. With no taxes set up, `taxes` is null and nothing is added.
-async function priceOrder({ lineItems, productMap, discount, deliveryFee }) {
-  const subtotal = lineItems.reduce((sum, li) => sum + li.lineTotal, 0);
-  const taxList = await prisma.tax.findMany({ orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
-  let taxes = null;
-  let taxTotal = 0;
-  if (taxList.length) {
-    const lines = lineItems.map((li) => ({ lineTotal: li.lineTotal, taxable: productMap.get(li.productId)?.taxable !== false }));
-    ({ taxes, taxTotal } = computeOrderTaxes({ lines, discount, deliveryFee, taxes: taxList }));
-  }
-  const total = round2(Math.max(0, subtotal - discount) + deliveryFee + taxTotal);
-  return { subtotal, total, taxes, taxTotal };
-}
 
 // Stock is deducted immediately when an order is created (not cancelled), since a small
 // distributor needs to prevent overselling against on-hand inventory rather than only
@@ -126,73 +125,16 @@ async function priceOrder({ lineItems, productMap, discount, deliveryFee }) {
 router.post("/", requirePermission("orders.create"), async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-  const { customerId, items, discount, deliveryFee, notes } = parsed.data;
+  const { customerId, items, discount, deliveryFee, notes, deliveryDate, deliveryTime } = parsed.data;
 
-  const customer = await prisma.customer.findUnique({ where: { id: customerId } });
-  if (!customer) return res.status(404).json({ error: "Customer not found" });
-
-  const productIds = items.map((i) => i.productId);
-  const products = await prisma.product.findMany({ where: { id: { in: productIds } } });
-  const productMap = new Map(products.map((p) => [p.id, p]));
-
-  for (const item of items) {
-    const product = productMap.get(item.productId);
-    if (!product || !product.active) return res.status(404).json({ error: `Product ${item.productId} not found` });
-    if (Number(product.stockQty) < item.quantity) {
-      return res.status(400).json({ error: `Insufficient stock for ${product.name} (have ${product.stockQty}, need ${item.quantity})` });
-    }
+  let order;
+  try {
+    order = await createOrder({ customerId, items, discount, deliveryFee, notes, deliveryDate, deliveryTime, userId: req.user.id });
+  } catch (err) {
+    if (err instanceof OrderError) return res.status(err.status).json({ error: err.message });
+    throw err;
   }
-
-  const lineItems = items.map((item) => {
-    const product = productMap.get(item.productId);
-    const unitPrice = item.unitPrice !== undefined ? item.unitPrice : Number(product.sellingPrice);
-    const lineTotal = unitPrice * item.quantity;
-    return { productId: item.productId, quantity: item.quantity, unitPrice, lineTotal };
-  });
-
-  const { subtotal, total, taxes: orderTaxes, taxTotal } = await priceOrder({ lineItems, productMap, discount, deliveryFee });
-
-  const settings = await getTenantSettings();
-  const orderCount = await prisma.order.count();
-  const orderNumber = `${settings.invoicePrefix}-${String(orderCount + 1).padStart(4, "0")}`;
-
-  const order = await prisma.$transaction(async (tx) => {
-    const created = await tx.order.create({
-      data: {
-        orderNumber,
-        customerId,
-        discount,
-        deliveryFee,
-        subtotal,
-        taxTotal,
-        ...(orderTaxes ? { taxes: orderTaxes } : {}),
-        total,
-        notes,
-        createdById: req.user.id,
-        items: { create: lineItems },
-      },
-      include: { items: { include: { product: true } }, customer: true },
-    });
-
-    for (const li of lineItems) {
-      await tx.product.update({
-        where: { id: li.productId },
-        data: { stockQty: { decrement: li.quantity } },
-      });
-      await tx.stockMovement.create({
-        data: {
-          productId: li.productId,
-          type: "OUT",
-          quantity: -li.quantity,
-          reason: `Order ${orderNumber}`,
-          orderId: created.id,
-          createdById: req.user.id,
-        },
-      });
-    }
-
-    return created;
-  });
+  const { orderNumber, total } = order;
 
   await logActivity({ userId: req.user.id, action: "CREATE", entityType: "Order", entityId: order.id, details: { orderNumber, total } });
   res.status(201).json(order);
@@ -203,7 +145,7 @@ router.post("/", requirePermission("orders.create"), async (req, res) => {
 router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
   const parsed = createSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
-  const { customerId, items, discount, deliveryFee, notes } = parsed.data;
+  const { customerId, items, discount, deliveryFee, notes, deliveryDate, deliveryTime } = parsed.data;
 
   const order = await prisma.order.findUnique({ where: { id: req.params.id }, include: { items: true } });
   if (!order) return res.status(404).json({ error: "Order not found" });
@@ -262,7 +204,20 @@ router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
 
     const result = await tx.order.update({
       where: { id: order.id },
-      data: { customerId, discount, deliveryFee, subtotal, taxTotal, taxes: orderTaxes ?? Prisma.DbNull, total, notes, items: { create: lineItems } },
+      data: {
+        customerId,
+        discount,
+        deliveryFee,
+        subtotal,
+        taxTotal,
+        taxes: orderTaxes ?? Prisma.DbNull,
+        total,
+        notes,
+        // only when the form sent them, so an older screen can't wipe a scheduled day
+        ...("deliveryDate" in req.body ? { deliveryDate: deliveryDate ? toDate(deliveryDate) : null } : {}),
+        ...("deliveryTime" in req.body ? { deliveryTime } : {}),
+        items: { create: lineItems },
+      },
       include: { items: { include: { product: true } }, customer: true },
     });
 
@@ -285,6 +240,45 @@ router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
 
   await logActivity({ userId: req.user.id, action: "UPDATE", entityType: "Order", entityId: order.id, details: { orderNumber: order.orderNumber, total } });
   res.json(updated);
+});
+
+const scheduleSchema = z.object({
+  deliveryDate: z
+    .string()
+    .nullable()
+    .refine((v) => v === null || isDay(v), { message: "Pick a valid delivery date" }),
+  deliveryTime: z
+    .string()
+    .trim()
+    .max(20)
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? undefined : v || null)),
+});
+
+// Puts an order on a delivery day (or takes it off the calendar). Used by the calendar.
+router.patch("/:id/schedule", requireAnyPermission("orders.edit", "deliveries.assign"), async (req, res) => {
+  const parsed = scheduleSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
+  const { deliveryDate, deliveryTime } = parsed.data;
+
+  const order = await prisma.order.findUnique({ where: { id: req.params.id } });
+  if (!order) return res.status(404).json({ error: "Order not found" });
+  if (order.status === "CANCELLED") return res.status(400).json({ error: "This order is cancelled" });
+  if (order.status === "DELIVERED") return res.status(400).json({ error: "This order has already been delivered" });
+
+  try {
+    const updated = await prisma.order.update({
+      where: { id: order.id },
+      data: { deliveryDate: deliveryDate ? toDate(deliveryDate) : null, ...(deliveryTime !== undefined ? { deliveryTime } : {}) },
+      include: { customer: true, items: { include: { product: true } }, assignedDriver: { select: { id: true, name: true } } },
+    });
+    await logActivity({ userId: req.user.id, action: "UPDATE", entityType: "Order", entityId: order.id, details: { orderNumber: order.orderNumber, deliveryDate, ...(deliveryTime !== undefined ? { deliveryTime } : {}) } });
+    res.json(updated);
+  } catch (err) {
+    if (err.code === "P2002") return res.status(409).json({ error: "This fixed order already has a delivery on that day" });
+    throw err;
+  }
 });
 
 const statusSchema = z.object({
@@ -361,6 +355,14 @@ router.delete("/:id", requirePermission("orders.delete"), async (req, res) => {
     }
     // OrderItems and Payments cascade; remaining stock movements keep their history with orderId set to null
     await tx.order.delete({ where: { id: order.id } });
+    // an order made by a fixed order: skip that day so it isn't created again
+    if (order.recurringOrderId && order.deliveryDate) {
+      const rule = await tx.recurringOrder.findUnique({ where: { id: order.recurringOrderId } });
+      const day = fromDate(order.deliveryDate);
+      if (rule && !rule.skipDates.includes(day)) {
+        await tx.recurringOrder.update({ where: { id: rule.id }, data: { skipDates: [...rule.skipDates, day] } });
+      }
+    }
   });
 
   await logActivity({

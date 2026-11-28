@@ -3,6 +3,7 @@ const { z } = require("zod");
 const prisma = require("../lib/prisma");
 const { requireAuth, requirePermission, requireAnyPermission, requireFeature } = require("../middleware/auth");
 const { logActivity } = require("../lib/activityLog");
+const { resolveCategory } = require("../lib/categories");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -11,11 +12,12 @@ router.use(requireAuth);
 // (retail code, case code, a supplier's code ...) that all mean the same item.
 const PRODUCT_INCLUDE = {
   supplier: { select: { id: true, name: true } },
+  storageArea: { select: { id: true, name: true, kind: true, temperature: true } },
   barcodes: { select: { id: true, code: true, label: true }, orderBy: { createdAt: "asc" } },
 };
 
 function buildProductWhere(req) {
-  const { search, category } = req.query;
+  const { search, category, storageAreaId } = req.query;
   return {
     AND: [
       { active: true }, // archived products stay out of every list
@@ -28,6 +30,7 @@ function buildProductWhere(req) {
           }
         : {},
       category ? { category: String(category) } : {},
+      storageAreaId ? { storageAreaId: storageAreaId === "none" ? null : String(storageAreaId) } : {},
     ],
   };
 }
@@ -70,7 +73,7 @@ const COLORS = ["red", "orange", "amber", "lime", "emerald", "teal", "sky", "ind
 
 const productSchema = z.object({
   name: z.string().min(1),
-  category: z.string().min(1),
+  category: z.string().trim().min(1, "Choose a category").max(40),
   unit: z.enum(["KG", "BOX", "PIECE", "BAG", "CARTON"]),
   costPrice: z.coerce.number().nonnegative(),
   sellingPrice: z.coerce.number().nonnegative(),
@@ -85,6 +88,11 @@ const productSchema = z.object({
     .transform((v) => v || null)
     .refine((v) => v === null || COLORS.includes(v), { message: "Unknown color" }),
   supplierId: z.string().optional().nullable(),
+  storageAreaId: z
+    .string()
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? undefined : v || null)),
   barcode: z
     .string()
     .optional()
@@ -134,11 +142,15 @@ router.post("/", requirePermission("products.create"), async (req, res) => {
   if (data.supplierId && !(await prisma.supplier.findUnique({ where: { id: data.supplierId } }))) {
     return res.status(400).json({ error: "Supplier not found" });
   }
+  if (data.storageAreaId && !(await prisma.storageArea.findUnique({ where: { id: data.storageAreaId } }))) {
+    return res.status(400).json({ error: "Storage area not found" });
+  }
 
   const cleaned = cleanExtras(barcodes, data.barcode);
   if (cleaned.error) return res.status(400).json({ error: cleaned.error });
   const conflict = await findBarcodeConflict([data.barcode, ...cleaned.extras.map((e) => e.code)].filter(Boolean), null);
   if (conflict) return res.status(409).json({ error: conflictMessage(conflict) });
+  data.category = await resolveCategory(data.category);
 
   try {
     const created = await prisma.product.create({ data });
@@ -161,6 +173,9 @@ router.patch("/:id", requirePermission("products.edit"), async (req, res) => {
   if (data.supplierId && !(await prisma.supplier.findUnique({ where: { id: data.supplierId } }))) {
     return res.status(400).json({ error: "Supplier not found" });
   }
+  if (data.storageAreaId && !(await prisma.storageArea.findUnique({ where: { id: data.storageAreaId } }))) {
+    return res.status(400).json({ error: "Storage area not found" });
+  }
 
   const existing = await prisma.product.findUnique({ where: { id: req.params.id }, include: { barcodes: true } });
   if (!existing) return res.status(404).json({ error: "Product not found" });
@@ -179,6 +194,7 @@ router.patch("/:id", requirePermission("products.edit"), async (req, res) => {
   const toCheck = [data.barcode, ...(extras || []).map((e) => e.code)].filter(Boolean);
   const conflict = await findBarcodeConflict(toCheck, existing.id);
   if (conflict) return res.status(409).json({ error: conflictMessage(conflict) });
+  if (data.category !== undefined) data.category = await resolveCategory(data.category);
 
   try {
     await prisma.product.update({ where: { id: existing.id }, data });

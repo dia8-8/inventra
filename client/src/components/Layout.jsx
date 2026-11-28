@@ -13,6 +13,7 @@ import {
   DeliveriesIcon,
   ReportsIcon,
   ReceiptIcon,
+  CalendarIcon,
   UsersAdminIcon,
   SettingsIcon,
   ActivityIcon,
@@ -33,6 +34,7 @@ function initialsOf(name) {
 const NAV_ITEMS = [
   { to: "/", label: "Dashboard", icon: DashboardIcon, end: true, group: "Overview", perm: "dashboard.view" },
   { to: "/orders", label: "Orders", icon: OrdersIcon, group: "Sales", perm: "orders.view" },
+  { to: "/calendar", label: "Calendar", icon: CalendarIcon, group: "Sales", perm: "calendar.view" },
   { to: "/customers", label: "Customers", icon: CustomersIcon, group: "Sales", perm: "customers.view" },
   { to: "/deliveries", label: "Deliveries", icon: DeliveriesIcon, feature: "deliveries", group: "Sales", perm: "deliveries.view" },
   { to: "/products", label: "Products", icon: ProductsIcon, group: "Stock", perm: "products.view" },

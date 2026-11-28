@@ -55,27 +55,29 @@ enum PaymentStatus {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  name         String
-  email        String   @unique
-  passwordHash String
-  role         Role     @default(STAFF)
-  active       Boolean  @default(true)
+  id                String    @id @default(cuid())
+  name              String
+  email             String    @unique
+  passwordHash      String
+  role              Role      @default(STAFF)
+  active            Boolean   @default(true)
   // Custom permissions picked by an admin (a list of keys, see lib/permissions.js); null = the role's defaults
-  permissions  Json?
+  permissions       Json?
   // Set when the password is reset; sessions issued before this moment stop working
   passwordChangedAt DateTime?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
-  passwordResetTokens PasswordResetToken[]
-  customersCreated Customer[]      @relation("CustomerCreatedBy")
-  ordersCreated    Order[]         @relation("OrderCreatedBy")
-  stockMovements   StockMovement[] @relation("StockMovementCreatedBy")
-  paymentsRecorded Payment[]       @relation("PaymentCreatedBy")
-  activityLogs     ActivityLog[]
-  orderAssignments Order[]        @relation("OrderDriver")
-  expensesCreated  Expense[]      @relation("ExpenseCreatedBy")
+  passwordResetTokens    PasswordResetToken[]
+  customersCreated       Customer[]           @relation("CustomerCreatedBy")
+  ordersCreated          Order[]              @relation("OrderCreatedBy")
+  stockMovements         StockMovement[]      @relation("StockMovementCreatedBy")
+  paymentsRecorded       Payment[]            @relation("PaymentCreatedBy")
+  activityLogs           ActivityLog[]
+  orderAssignments       Order[]              @relation("OrderDriver")
+  expensesCreated        Expense[]            @relation("ExpenseCreatedBy")
+  recurringOrdersCreated RecurringOrder[]     @relation("RecurringCreatedBy")
+  recurringDeliveries    RecurringOrder[]     @relation("RecurringDriver")
 
   tenantId String?
   tenant   Tenant? @relation(fields: [tenantId], references: [id])
@@ -143,8 +145,9 @@ model Customer {
   createdById String?
   createdBy   User?   @relation("CustomerCreatedBy", fields: [createdById], references: [id])
 
-  orders        Order[]
-  customPrices  CustomerPrice[]
+  orders          Order[]
+  customPrices    CustomerPrice[]
+  recurringOrders RecurringOrder[]
 
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
@@ -171,6 +174,10 @@ model Product {
   supplierId String?
   supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
 
+  // where it is kept (fridge, freezer ...); null = not set
+  storageAreaId String?
+  storageArea   StorageArea? @relation(fields: [storageAreaId], references: [id], onDelete: SetNull)
+
   orderItems     OrderItem[]
   stockMovements StockMovement[]
   customPrices   CustomerPrice[]
@@ -179,8 +186,8 @@ model Product {
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
-  @@index([tenantId])
   @@unique([tenantId, barcode])
+  @@index([tenantId])
 }
 
 model CustomerPrice {
@@ -220,30 +227,36 @@ model StockMovement {
 }
 
 model Order {
-  id          String        @id @default(cuid())
-  orderNumber String
-  customerId  String
-  customer    Customer      @relation(fields: [customerId], references: [id])
-  status      OrderStatus   @default(PENDING)
-  discount    Decimal       @default(0) @db.Decimal(10, 2)
-  deliveryFee Decimal       @default(0) @db.Decimal(10, 2)
-  subtotal    Decimal       @default(0) @db.Decimal(10, 2)
+  id            String        @id @default(cuid())
+  orderNumber   String
+  customerId    String
+  customer      Customer      @relation(fields: [customerId], references: [id])
+  status        OrderStatus   @default(PENDING)
+  discount      Decimal       @default(0) @db.Decimal(10, 2)
+  deliveryFee   Decimal       @default(0) @db.Decimal(10, 2)
+  subtotal      Decimal       @default(0) @db.Decimal(10, 2)
   // tax charged on this order, copied at the time so later rate changes don't alter it
-  taxTotal    Decimal       @default(0) @db.Decimal(10, 2)
-  taxes       Json? // [{ name, rate, base, amount }]; null = no taxes were set up when it was created
-  total       Decimal       @default(0) @db.Decimal(10, 2)
-  notes       String?
+  taxTotal      Decimal       @default(0) @db.Decimal(10, 2)
+  taxes         Json? // [{ name, rate, base, amount }]; null = no taxes were set up when it was created
+  total         Decimal       @default(0) @db.Decimal(10, 2)
+  notes         String?
   paymentStatus PaymentStatus @default(UNPAID)
-  amountPaid  Decimal       @default(0) @db.Decimal(10, 2)
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  amountPaid    Decimal       @default(0) @db.Decimal(10, 2)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
 
   createdById String?
   createdBy   User?   @relation("OrderCreatedBy", fields: [createdById], references: [id])
 
   assignedDriverId String?
-  assignedDriver   User?   @relation("OrderDriver", fields: [assignedDriverId], references: [id], onDelete: SetNull)
+  assignedDriver   User?           @relation("OrderDriver", fields: [assignedDriverId], references: [id], onDelete: SetNull)
   deliveryNotes    String?
+  // the day it is to be delivered (a calendar date, no time zone) and an optional time, e.g. "08:00"
+  deliveryDate     DateTime?       @db.Date
+  deliveryTime     String?
+  // set when the order was created by a fixed (recurring) order
+  recurringOrderId String?
+  recurringOrder   RecurringOrder? @relation(fields: [recurringOrderId], references: [id], onDelete: SetNull)
 
   items          OrderItem[]
   stockMovements StockMovement[]
@@ -252,8 +265,11 @@ model Order {
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
-  @@index([tenantId])
   @@unique([tenantId, orderNumber])
+  // a fixed order creates at most one order per delivery day
+  @@unique([recurringOrderId, deliveryDate])
+  @@index([tenantId])
+  @@index([tenantId, deliveryDate])
 }
 
 model OrderItem {
@@ -353,6 +369,8 @@ model Setting {
   currency                 String   @default("CAD")
   defaultLowStockThreshold Decimal  @default(10) @db.Decimal(10, 2)
   taxRate                  Decimal  @default(0) @db.Decimal(5, 4)
+  // what "today" means for the calendar and fixed orders
+  timezone                 String   @default("America/Toronto")
   updatedAt                DateTime @updatedAt
 
   // Admin-designed invoice layout (blocks, order, columns, colors). null = built-in default.
@@ -385,15 +403,90 @@ model Tenant {
   createdAt DateTime     @default(now())
   updatedAt DateTime     @updatedAt
 
-  users          User[]
-  customers      Customer[]
-  products       Product[]
+  users           User[]
+  customers       Customer[]
+  products        Product[]
   productBarcodes ProductBarcode[]
-  taxes          Tax[]
-  stockMovements StockMovement[]
-  orders         Order[]
-  activityLogs   ActivityLog[]
-  suppliers      Supplier[]
-  expenses       Expense[]
-  setting        Setting?
+  taxes           Tax[]
+  categories      Category[]
+  storageAreas    StorageArea[]
+  recurringOrders RecurringOrder[]
+  stockMovements  StockMovement[]
+  orders          Order[]
+  activityLogs    ActivityLog[]
+  suppliers       Supplier[]
+  expenses        Expense[]
+  setting         Setting?
+}
+
+// The product categories a company uses (beef, chicken ...). Product.category holds the name,
+// so renaming a category renames it on its products too.
+model Category {
+  id        String   @id @default(cuid())
+  name      String
+  color     String? // a label color key (see the client's categoryColor.js); null = automatic
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+// A "fixed order": the same customer gets the same products on a regular schedule.
+// Real orders are created from it automatically, leadDays before each delivery day.
+model RecurringOrder {
+  id            String    @id @default(cuid())
+  name          String?
+  customerId    String
+  customer      Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  items         Json // [{ productId, quantity }]
+  discount      Decimal   @default(0) @db.Decimal(10, 2)
+  deliveryFee   Decimal   @default(0) @db.Decimal(10, 2)
+  notes         String?
+  frequency     String    @default("WEEKLY") // WEEKLY or MONTHLY
+  intervalWeeks Int       @default(1) // WEEKLY: every 1, 2, 3 or 4 weeks
+  weekdays      Int[] // WEEKLY: 0 = Sunday ... 6 = Saturday
+  monthDay      Int? // MONTHLY: 1-31; a day past the end of a month means its last day
+  startDate     DateTime  @db.Date
+  endDate       DateTime? @db.Date
+  deliveryTime  String?
+  leadDays      Int       @default(1)
+  skipDates     String[] // "YYYY-MM-DD" days not to deliver (holidays, closures ...)
+  active        Boolean   @default(true)
+  // why the last automatic order could not be created (e.g. not enough stock); null when all went well
+  lastRunNote   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  assignedDriverId String?
+  assignedDriver   User?   @relation("RecurringDriver", fields: [assignedDriverId], references: [id], onDelete: SetNull)
+  createdById      String?
+  createdBy        User?   @relation("RecurringCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  orders Order[]
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId])
+}
+
+// Where stock is kept: the level above categories in Inventory (Fridge > Beef > Ribeye).
+model StorageArea {
+  id          String    @id @default(cuid())
+  name        String
+  kind        String    @default("OTHER") // FRIDGE, FREEZER, DRY or OTHER: picks the icon and color
+  temperature String? // shown as typed, e.g. "0-4 °C"
+  sortOrder   Int       @default(0)
+  createdAt   DateTime  @default(now())
+  products    Product[]
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([tenantId, name])
+  @@index([tenantId])
 }

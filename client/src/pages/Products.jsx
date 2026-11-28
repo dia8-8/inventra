@@ -3,7 +3,10 @@ import api from "../api/client";
 import { ListSkeleton } from "../components/ui";
 import { useNotify, errorMessage } from "../context/NotifyContext";
 import { useAuth } from "../context/AuthContext";
-import { COLOR_OPTIONS, COLOR_KEYS, productColor } from "../lib/categoryColor";
+import { COLOR_OPTIONS, COLOR_KEYS, productColor, colorForCategory } from "../lib/categoryColor";
+import { useCategories, reloadCategories } from "../lib/categories";
+import CategoryManager from "../components/CategoryManager";
+import { useStorageAreas, reloadStorageAreas } from "../lib/storageAreas";
 import { barcodeType } from "../lib/barcodeType";
 import Modal from "../components/Modal";
 
@@ -13,7 +16,7 @@ function money(n) {
   return new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(n || 0);
 }
 
-const emptyForm = { name: "", category: "", unit: "KG", costPrice: "", sellingPrice: "", stockQty: "", lowStockThreshold: "10", supplierId: "", barcode: "", barcodes: [], color: "", taxable: true };
+const emptyForm = { name: "", category: "", unit: "KG", costPrice: "", sellingPrice: "", stockQty: "", lowStockThreshold: "10", supplierId: "", barcode: "", barcodes: [], color: "", taxable: true, storageAreaId: "" };
 const PAGE_SIZE = 12;
 
 export default function Products() {
@@ -28,12 +31,19 @@ export default function Products() {
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [error, setError] = useState("");
+  const categories = useCategories();
+  const storageAreas = useStorageAreas();
+  const [categoryFilter, setCategoryFilter] = useState("");
+  const [showCategories, setShowCategories] = useState(false);
+  const [typingCategory, setTypingCategory] = useState(false);
 
   function load() {
     setLoading(true);
-    const params = { limit: PAGE_SIZE, offset: page * PAGE_SIZE };
-    if (search) params.search = search;
-    Promise.all([api.get("/products", { params }), api.get("/products/count", { params: search ? { search } : {} })])
+    const filters = {};
+    if (search) filters.search = search;
+    if (categoryFilter) filters.category = categoryFilter;
+    const params = { limit: PAGE_SIZE, offset: page * PAGE_SIZE, ...filters };
+    Promise.all([api.get("/products", { params }), api.get("/products/count", { params: filters })])
       .then(([p, c]) => {
         setProducts(p.data);
         setTotal(c.data.total);
@@ -43,12 +53,12 @@ export default function Products() {
 
   useEffect(() => {
     setPage(0);
-  }, [search]);
+  }, [search, categoryFilter]);
 
   useEffect(() => {
     const t = setTimeout(load, 250);
     return () => clearTimeout(t);
-  }, [search, page]);
+  }, [search, page, categoryFilter]);
 
   useEffect(() => {
     if (!can("products.create") && !can("products.edit")) return;
@@ -59,7 +69,8 @@ export default function Products() {
   }, []);
 
   function openNew() {
-    setForm(emptyForm);
+    setForm({ ...emptyForm, category: categoryFilter });
+    setTypingCategory(false);
     setError("");
     setEditing({});
   }
@@ -78,8 +89,10 @@ export default function Products() {
       barcodes: (p.barcodes || []).map((b) => ({ code: b.code, label: b.label || "" })),
       color: p.color || "",
       taxable: p.taxable !== false,
+      storageAreaId: p.storageAreaId || "",
     });
     setError("");
+    setTypingCategory(false);
     setEditing(p);
   }
 
@@ -89,6 +102,7 @@ export default function Products() {
       const payload = {
         ...form,
         supplierId: form.supplierId || null,
+        storageAreaId: form.storageAreaId || null,
         color: form.color || null,
         // the full list of extra barcodes (blank rows are ignored)
         barcodes: form.barcodes.filter((b) => b.code.trim()).map((b) => ({ code: b.code.trim(), label: b.label.trim() || null })),
@@ -101,6 +115,8 @@ export default function Products() {
       notify.success(editing?.id ? "Product updated" : "Product added");
       setEditing(null);
       load();
+      reloadCategories(); // a new category may have been added, and the counts change
+      reloadStorageAreas();
     } catch (err) {
       setError(err.response?.data?.error || "Something went wrong");
     }
@@ -118,6 +134,7 @@ export default function Products() {
       const { data } = await api.delete(`/products/${p.id}`);
       notify.success(data?.archived ? `${p.name} archived (it has order or stock history)` : `Deleted ${p.name}`);
       load();
+      reloadCategories();
     } catch (err) {
       notify.error(errorMessage(err, "Couldn't delete the product"));
     }
@@ -130,11 +147,18 @@ export default function Products() {
           <h1 className="text-xl font-semibold dark:text-gray-100">Products</h1>
           <p className="text-sm text-gray-500 dark:text-gray-400">{total} total</p>
         </div>
-        {can("products.create") && (
-          <button onClick={openNew} className="btn-primary">
-            + Add Product
-          </button>
-        )}
+        <div className="flex gap-2">
+          {(can("products.edit") || can("products.create")) && (
+            <button onClick={() => setShowCategories(true)} className="btn-secondary">
+              Categories
+            </button>
+          )}
+          {can("products.create") && (
+            <button onClick={openNew} className="btn-primary">
+              + Add Product
+            </button>
+          )}
+        </div>
       </div>
 
       <input
@@ -143,6 +167,32 @@ export default function Products() {
         placeholder="Search by name or category…"
         className="input w-full"
       />
+
+      {categories.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Filter by category">
+          <button
+            type="button"
+            onClick={() => setCategoryFilter("")}
+            aria-pressed={!categoryFilter}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium transition ${!categoryFilter ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700"}`}
+          >
+            All
+          </button>
+          {categories.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              onClick={() => setCategoryFilter(categoryFilter === cat.name ? "" : cat.name)}
+              aria-pressed={categoryFilter === cat.name}
+              className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${categoryFilter === cat.name ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700"}`}
+            >
+              <span className={`h-2 w-2 rounded-full ${colorForCategory(cat.name).dot}`} aria-hidden="true" />
+              <span className="capitalize">{cat.name}</span>
+              <span className="opacity-60">{cat.productCount}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {loading ? (
         <ListSkeleton />
@@ -162,7 +212,7 @@ export default function Products() {
                   </div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
                     <span className="capitalize">{p.category}</span>
-                    {[p.supplier?.name, p.barcode ? `#${p.barcode}` : null, p.barcodes?.length ? `+${p.barcodes.length} more barcode${p.barcodes.length === 1 ? "" : "s"}` : null]
+                    {[p.storageArea?.name, p.supplier?.name, p.barcode ? `#${p.barcode}` : null, p.barcodes?.length ? `+${p.barcodes.length} more barcode${p.barcodes.length === 1 ? "" : "s"}` : null]
                       .filter(Boolean)
                       .map((part) => ` · ${part}`)
                       .join("")}
@@ -222,12 +272,46 @@ export default function Products() {
         </div>
       )}
 
+      {showCategories && <CategoryManager onClose={() => setShowCategories(false)} onChanged={load} />}
+
       {editing !== null && (
         <Modal title={editing.id ? "Edit Product" : "Add Product"} onClose={() => setEditing(null)}>
           <form onSubmit={handleSubmit} className="space-y-3">
             {error && <div className="bg-red-50 dark:bg-red-900/30 text-red-700 dark:text-red-300 text-sm px-3 py-2 rounded-lg">{error}</div>}
             <Field label="Name" required value={form.name} onChange={(v) => setForm({ ...form, name: v })} />
-            <Field label="Category" required value={form.category} onChange={(v) => setForm({ ...form, category: v })} placeholder="chicken, beef, lamb…" />
+            {typingCategory || categories.length === 0 ? (
+              <div>
+                <Field label="Category" required value={form.category} onChange={(v) => setForm({ ...form, category: v })} placeholder="e.g. Beef, Chicken, Lamb" />
+                {categories.length > 0 && (
+                  <button type="button" onClick={() => { setTypingCategory(false); setForm({ ...form, category: "" }); }} className="mt-1 text-xs text-brand-600 dark:text-brand-400">
+                    Pick an existing category instead
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Category</label>
+                <select
+                  required
+                  value={categories.some((c) => c.name === form.category) ? form.category : ""}
+                  onChange={(e) => {
+                    if (e.target.value === "__new") {
+                      setTypingCategory(true);
+                      setForm({ ...form, category: "" });
+                    } else setForm({ ...form, category: e.target.value });
+                  }}
+                  className="input w-full"
+                >
+                  <option value="">Choose a category…</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                  <option value="__new">+ New category…</option>
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Unit</label>
               <select
@@ -242,6 +326,20 @@ export default function Products() {
                 ))}
               </select>
             </div>
+            {storageAreas.length > 0 && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Storage</label>
+                <select value={form.storageAreaId} onChange={(e) => setForm({ ...form, storageAreaId: e.target.value })} className="input w-full">
+                  <option value="">Not set</option>
+                  {storageAreas.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                      {a.temperature ? ` (${a.temperature})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
               <Field label="Cost price" type="number" required value={form.costPrice} onChange={(v) => setForm({ ...form, costPrice: v })} />
               <Field label="Selling price" type="number" required value={form.sellingPrice} onChange={(v) => setForm({ ...form, sellingPrice: v })} />

@@ -6,6 +6,9 @@ import Modal from "../components/Modal";
 import { useAuth } from "../context/AuthContext";
 import { useNotify, errorMessage } from "../context/NotifyContext";
 import { computeOrderTaxes, formatRate, round2 } from "../lib/tax";
+import { formatDay, formatTime } from "../lib/days";
+import { groupByCategory } from "../lib/categoryColor";
+import { useCategories } from "../lib/categories";
 
 const PAGE_SIZE = 10;
 
@@ -221,6 +224,17 @@ export default function Orders() {
                   <div className="font-semibold text-sm dark:text-gray-100">{o.orderNumber}</div>
                   <div className="text-xs text-gray-500 dark:text-gray-400">{o.customer.name}</div>
                   <div className="text-xs text-gray-400 dark:text-gray-500">{new Date(o.createdAt).toLocaleString()}</div>
+                  {(o.deliveryDate || o.recurringOrderId) && (
+                    <div className="mt-1 flex flex-wrap gap-1.5">
+                      {o.deliveryDate && (
+                        <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 dark:bg-sky-900/30 dark:text-sky-300">
+                          Delivery {formatDay(o.deliveryDate)}
+                          {o.deliveryTime ? ` · ${formatTime(o.deliveryTime)}` : ""}
+                        </span>
+                      )}
+                      {o.recurringOrderId && <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">Fixed order</span>}
+                    </div>
+                  )}
                 </div>
                 <div className="text-right">
                   <div className="font-semibold text-sm dark:text-gray-100">{money(o.total)}</div>
@@ -434,11 +448,14 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
   const [discount, setDiscount] = useState(order ? String(order.discount) : "0");
   const [deliveryFee, setDeliveryFee] = useState(order ? String(order.deliveryFee) : "0");
   const [notes, setNotes] = useState(order?.notes || "");
+  const [deliveryDate, setDeliveryDate] = useState(order?.deliveryDate ? String(order.deliveryDate).slice(0, 10) : "");
+  const [deliveryTime, setDeliveryTime] = useState(order?.deliveryTime || "");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [savingPrice, setSavingPrice] = useState(null);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p.id, p])), [products]);
+  const categories = useCategories();
 
   // the company's taxes, to show the tax on the order as it is built (the server works out the real figure)
   const [taxList, setTaxList] = useState([]);
@@ -524,7 +541,7 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
 
     setSubmitting(true);
     try {
-      const payload = { customerId, items, discount: Number(discount || 0), deliveryFee: Number(deliveryFee || 0), notes };
+      const payload = { customerId, items, discount: Number(discount || 0), deliveryFee: Number(deliveryFee || 0), notes, deliveryDate: deliveryDate || null, deliveryTime: deliveryTime || null };
       if (isEditing) {
         await api.patch(`/orders/${order.id}`, payload);
       } else {
@@ -577,10 +594,14 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
                       className="input flex-1 px-2 min-w-0"
                     >
                       <option value="">Select product…</option>
-                      {products.map((prod) => (
-                        <option key={prod.id} value={prod.id}>
-                          {prod.name} ({prod.stockQty} {prod.unit.toLowerCase()} avail.)
-                        </option>
+                      {groupByCategory(products, categories).map(([category, list]) => (
+                        <optgroup key={category} label={category}>
+                          {list.map((prod) => (
+                            <option key={prod.id} value={prod.id}>
+                              {prod.name} ({prod.stockQty} {prod.unit.toLowerCase()} avail.)
+                            </option>
+                          ))}
+                        </optgroup>
                       ))}
                     </select>
                     <input
@@ -656,6 +677,18 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
             />
           </div>
         </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Delivery day</label>
+            <input type="date" value={deliveryDate} onChange={(e) => setDeliveryDate(e.target.value)} className="input w-full" />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Time (optional)</label>
+            <input type="time" value={deliveryTime} onChange={(e) => setDeliveryTime(e.target.value)} disabled={!deliveryDate} className="input w-full disabled:opacity-50" />
+          </div>
+        </div>
+        {!deliveryDate && <p className="-mt-2 text-xs text-gray-400 dark:text-gray-500">Leave the day empty to schedule it later from the Calendar.</p>}
 
         <div>
           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Notes</label>

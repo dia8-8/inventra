@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
+import { CameraScanner } from "../lib/cameraScanner";
 import api from "../api/client";
 import { parseVariableWeightCode } from "../lib/variableWeightBarcode";
 import { parseGs1, gtinVariants, gs1Quantity, describeGs1 } from "../lib/gs1";
-
-const CAMERA_DIV_ID = "scan-camera-reader";
 
 export default function Scan() {
   const [quantity, setQuantity] = useState("1");
@@ -27,7 +25,12 @@ export default function Scan() {
 
   const inputRef = useRef(null);
   const lastScanRef = useRef({ code: "", time: 0 });
-  const html5QrRef = useRef(null);
+  const scannerRef = useRef(null);
+  const videoRef = useRef(null);
+  const handleScanRef = useRef(null);
+  const [engine, setEngine] = useState("");
+  const [flash, setFlash] = useState(false);
+  const flashTimer = useRef(null);
 
   useEffect(() => {
     api.get("/suppliers").then(({ data }) => setSuppliers(data));
@@ -37,7 +40,7 @@ export default function Scan() {
 
   useEffect(() => {
     return () => {
-      html5QrRef.current?.stop().catch(() => {});
+      scannerRef.current?.stop();
     };
   }, []);
 
@@ -52,16 +55,12 @@ export default function Scan() {
   // getUserMedia if it isn't triggered synchronously by a user gesture.
   async function toggleCamera() {
     if (cameraOn) {
-      try {
-        await html5QrRef.current?.stop();
-        html5QrRef.current?.clear();
-      } catch {
-        // ignore
-      }
-      html5QrRef.current = null;
+      scannerRef.current?.stop();
+      scannerRef.current = null;
       setCameraOn(false);
       setTorch({ supported: false, on: false });
       setZoom(null);
+      setEngine("");
       return;
     }
 
@@ -72,62 +71,31 @@ export default function Scan() {
     } catch {
       // no sound on this browser; scanning still works
     }
+    const scanner = new CameraScanner(videoRef.current, (value) => {
+      setFlash(true);
+      clearTimeout(flashTimer.current);
+      flashTimer.current = setTimeout(() => setFlash(false), 500);
+      handleScanRef.current(value);
+    });
     try {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        throw new Error("This browser doesn't support camera access (getUserMedia unavailable).");
-      }
-      const instance = new Html5Qrcode(CAMERA_DIV_ID);
-      html5QrRef.current = instance;
-      await instance.start(
-        { facingMode: "environment" },
-        {
-          fps: 10,
-          // wide and fairly short, to suit long barcodes (the old 280px window made them unreadable)
-          qrbox: (viewWidth, viewHeight) => ({
-            width: Math.floor(viewWidth * 0.94),
-            height: Math.floor(Math.min(viewHeight * 0.6, 220)),
-          }),
-          // ask the phone for a high-resolution picture and continuous autofocus
-          videoConstraints: {
-            facingMode: "environment",
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
-            advanced: [{ focusMode: "continuous" }],
-          },
-          formatsToSupport: [
-            Html5QrcodeSupportedFormats.EAN_13,
-            Html5QrcodeSupportedFormats.EAN_8,
-            Html5QrcodeSupportedFormats.UPC_A,
-            Html5QrcodeSupportedFormats.UPC_E,
-            Html5QrcodeSupportedFormats.CODE_128,
-            Html5QrcodeSupportedFormats.CODE_39,
-            Html5QrcodeSupportedFormats.CODABAR,
-            Html5QrcodeSupportedFormats.ITF,
-            Html5QrcodeSupportedFormats.QR_CODE,
-          ],
-          experimentalFeatures: { useBarCodeDetectorIfSupported: true },
-        },
-        (decodedText) => handleScan(decodedText),
-        () => {}
-      );
+      const info = await scanner.start();
+      scannerRef.current = scanner;
       setCameraOn(true);
-      // flashlight and zoom, where the phone offers them
-      try {
-        const caps = instance.getRunningTrackCameraCapabilities();
-        setTorch({ supported: Boolean(caps.torchFeature().isSupported()), on: false });
-        const z = caps.zoomFeature();
-        setZoom(z.isSupported() ? { min: z.min(), max: z.max(), step: z.step() || 0.1, value: z.value() ?? z.min() } : null);
-      } catch {
-        setTorch({ supported: false, on: false });
-        setZoom(null);
-      }
-      instance.applyVideoConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+      setEngine(info.engine);
+      setTorch({ supported: info.torch, on: false });
+      setZoom(info.zoom);
     } catch (err) {
-      html5QrRef.current = null;
+      scanner.stop();
+      const denied = err?.name === "NotAllowedError" || err?.name === "SecurityError";
+      const busy = err?.name === "NotReadableError";
       setCameraError(
-        err?.message && typeof err.message === "string" && err.message.length < 200
-          ? err.message
-          : "Could not access the camera. Make sure you allow camera access when your browser asks, and that no other app is using the camera."
+        denied
+          ? "Camera access was blocked. Allow the camera for this site in your browser settings, then try again."
+          : busy
+            ? "The camera is being used by another app. Close it and try again."
+            : err?.message && typeof err.message === "string" && err.message.length < 200
+              ? err.message
+              : "Could not start the camera."
       );
     } finally {
       setCameraStarting(false);
@@ -136,7 +104,7 @@ export default function Scan() {
 
   async function toggleTorch() {
     try {
-      await html5QrRef.current.getRunningTrackCameraCapabilities().torchFeature().apply(!torch.on);
+      await scannerRef.current.setTorch(!torch.on);
       setTorch((t) => ({ ...t, on: !t.on }));
     } catch {
       setCameraError("This browser couldn't switch the flashlight on.");
@@ -144,23 +112,17 @@ export default function Scan() {
   }
 
   async function changeZoom(value) {
+    setZoom((z) => ({ ...z, value }));
     try {
-      await html5QrRef.current.getRunningTrackCameraCapabilities().zoomFeature().apply(value);
-      setZoom((z) => ({ ...z, value }));
+      await scannerRef.current.setZoom(value);
     } catch {
-      // ignore: the slider just won't move
+      // ignore: the picture just won't zoom
     }
   }
 
   // One-shot autofocus (tap the picture), then back to continuous focus
-  async function refocus() {
-    if (!html5QrRef.current) return;
-    try {
-      await html5QrRef.current.applyVideoConstraints({ advanced: [{ focusMode: "single-shot" }] });
-      setTimeout(() => html5QrRef.current?.applyVideoConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {}), 1500);
-    } catch {
-      // this phone doesn't allow focus control from the browser
-    }
+  function refocus() {
+    scannerRef.current?.refocus().catch(() => {});
   }
 
   // A short beep and vibration so you know a scan went through without looking at the screen
@@ -263,6 +225,8 @@ export default function Scan() {
       setProcessing(false);
     }
   }
+
+  handleScanRef.current = handleScan;
 
   async function addStock(product, code, weightOverride, meta) {
     const usesWeight = weightOverride != null;
@@ -389,7 +353,17 @@ export default function Scan() {
         {cameraError && <p className="text-xs text-red-600 dark:text-red-400">{cameraError}</p>}
 
         <div onClick={refocus} className="relative mt-2 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 h-[320px] bg-gray-50 dark:bg-gray-900/60">
-          <div id={CAMERA_DIV_ID} className="w-full h-full" />
+          <video ref={videoRef} playsInline muted className={`w-full h-full object-cover ${cameraOn ? "" : "invisible"}`} />
+          {cameraOn && (
+            <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+              {/* aim guide: wide and short, to suit long case labels */}
+              <div
+                className={`w-[92%] h-[55%] max-h-[200px] rounded-xl border-2 transition-colors duration-500 ${flash ? "border-green-400 bg-green-400/10" : "border-white/70"}`}
+                style={{ boxShadow: "0 0 0 9999px rgba(0,0,0,0.25)" }}
+              />
+              <div className="absolute left-[6%] right-[6%] h-0.5 bg-red-500/70" />
+            </div>
+          )}
           {!cameraOn && (
             <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400 dark:text-gray-500 pointer-events-none px-4 text-center">
               {cameraStarting ? "Requesting camera access…" : "Camera preview will appear here"}
@@ -398,6 +372,9 @@ export default function Scan() {
         </div>
         {cameraOn && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="text-[11px] text-gray-400 dark:text-gray-500 w-full">
+              Reader: {engine === "built-in" ? "your phone's built-in barcode reader" : "ZXing (zxing-cpp)"} · Code 128 / GS1-128, EAN, UPC, DataBar, QR, Data Matrix
+            </span>
             <button type="button" onClick={refocus} className="btn-secondary btn-sm">
               Refocus
             </button>

@@ -1,6 +1,7 @@
 // The first page someone can open, used when they don't have access to the dashboard.
 const CANDIDATES = [
   { to: "/orders", perm: "orders.view" },
+  { to: "/calendar", perm: "calendar.view" },
   { to: "/customers", perm: "customers.view" },
   { to: "/products", perm: "products.view" },
   { to: "/inventory", perm: "inventory.view" },

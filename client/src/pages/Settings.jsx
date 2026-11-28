@@ -4,6 +4,23 @@ import api from "../api/client";
 import { PageSkeleton } from "../components/ui";
 import AddressAutocomplete from "../components/AddressAutocomplete";
 import TaxSettings from "../components/TaxSettings";
+
+const TIME_ZONES = [
+  ["America/Toronto", "Eastern (Montreal, Toronto)"],
+  ["America/Halifax", "Atlantic (Halifax)"],
+  ["America/St_Johns", "Newfoundland"],
+  ["America/Winnipeg", "Central (Winnipeg)"],
+  ["America/Regina", "Saskatchewan"],
+  ["America/Edmonton", "Mountain (Edmonton, Calgary)"],
+  ["America/Vancouver", "Pacific (Vancouver)"],
+  ["America/New_York", "US Eastern (New York)"],
+  ["America/Chicago", "US Central (Chicago)"],
+  ["America/Denver", "US Mountain (Denver)"],
+  ["America/Los_Angeles", "US Pacific (Los Angeles)"],
+  ["Europe/Paris", "Central Europe (Paris)"],
+  ["Europe/London", "United Kingdom (London)"],
+  ["UTC", "UTC"],
+];
 import { useNotify, errorMessage } from "../context/NotifyContext";
 import { useAuth } from "../context/AuthContext";
 import { parseVariableWeightCode } from "../lib/variableWeightBarcode";
@@ -34,6 +51,7 @@ export default function Settings() {
         invoicePrefix: form.invoicePrefix,
         currency: form.currency,
         defaultLowStockThreshold: form.defaultLowStockThreshold,
+        timezone: form.timezone,
         variableWeightEnabled: form.variableWeightEnabled,
         variableWeightPrefix: form.variableWeightPrefix,
         variableWeightItemStart: form.variableWeightItemStart,
@@ -146,6 +164,18 @@ export default function Settings() {
               onChange={(e) => setForm({ ...form, defaultLowStockThreshold: e.target.value })}
               className="input w-full"
             />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Time zone</label>
+            <select value={form.timezone || "America/Toronto"} onChange={(e) => setForm({ ...form, timezone: e.target.value })} className="input w-full">
+              {TIME_ZONES.map(([tz, label]) => (
+                <option key={tz} value={tz}>
+                  {label}
+                </option>
+              ))}
+              {form.timezone && !TIME_ZONES.some(([tz]) => tz === form.timezone) && <option value={form.timezone}>{form.timezone}</option>}
+            </select>
+            <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">Decides when a day starts for the calendar and fixed orders.</p>
           </div>
         </div>
 

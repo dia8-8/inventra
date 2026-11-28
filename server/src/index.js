@@ -20,6 +20,11 @@ const reportRoutes = require("./routes/reports");
 const activityLogRoutes = require("./routes/activityLog");
 const platformRoutes = require("./routes/platform");
 const taxRoutes = require("./routes/taxes");
+const categoryRoutes = require("./routes/categories");
+const storageAreaRoutes = require("./routes/storageAreas");
+const recurringOrderRoutes = require("./routes/recurringOrders");
+const calendarRoutes = require("./routes/calendar");
+const { startRecurringScheduler } = require("./lib/recurring");
 const { ensureSuperAdmin } = require("./lib/bootstrap");
 
 const app = express();
@@ -49,6 +54,10 @@ app.use("/api/reports", reportRoutes);
 app.use("/api/activity-log", activityLogRoutes);
 app.use("/api/platform", platformRoutes);
 app.use("/api/taxes", taxRoutes);
+app.use("/api/categories", categoryRoutes);
+app.use("/api/storage-areas", storageAreaRoutes);
+app.use("/api/recurring-orders", recurringOrderRoutes);
+app.use("/api/calendar", calendarRoutes);
 
 app.use((err, req, res, next) => {
   if (err.status === 413 || err.type === "entity.too.large") {
@@ -62,4 +71,6 @@ const port = process.env.PORT || 4000;
 app.listen(port, () => {
   console.log(`Server listening on port ${port}`);
   ensureSuperAdmin().catch((err) => console.error("Super admin bootstrap failed:", err));
+  // fixed orders create their upcoming orders on a timer
+  startRecurringScheduler();
 });

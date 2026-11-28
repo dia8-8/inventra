@@ -70,6 +70,14 @@ const GROUPS = [
     ],
   },
   {
+    key: "calendar",
+    label: "Calendar & fixed orders",
+    permissions: [
+      { key: "calendar.view", label: "View the delivery calendar", description: "Deliveries by day and the prep list of what to get ready" },
+      { key: "recurring.manage", label: "Set up fixed orders", description: "Orders that repeat on a schedule and are created automatically" },
+    ],
+  },
+  {
     key: "deliveries",
     label: "Deliveries",
     permissions: [
@@ -121,6 +129,8 @@ const IMPLIES = {
   "expenses.edit": ["expenses.view"],
   "expenses.delete": ["expenses.view"],
   "deliveries.assign": ["deliveries.view", "orders.view"],
+  "calendar.view": ["orders.view"],
+  "recurring.manage": ["calendar.view", "orders.view", "orders.create"],
   "activity.delete": ["activity.view"],
 };
 
@@ -137,6 +147,7 @@ const NOT_BY_DEFAULT = new Set([
   "activity.view",
   "activity.delete",
   "taxes.view",
+  "recurring.manage",
 ]);
 const STAFF_DEFAULT = ALL.filter((k) => !NOT_BY_DEFAULT.has(k));
 const DRIVER_DEFAULT = ["orders.view", "orders.status", "deliveries.view"];

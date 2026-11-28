@@ -27,6 +27,7 @@ import Expenses from "./pages/Expenses";
 import Deliveries from "./pages/Deliveries";
 import Reports from "./pages/Reports";
 import Taxes from "./pages/Taxes";
+import Calendar from "./pages/Calendar";
 import ActivityLog from "./pages/ActivityLog";
 import InvoicePrint from "./pages/InvoicePrint";
 
@@ -106,6 +107,7 @@ export default function App() {
                 }
               />
               <Route path="/orders" element={<PermissionRoute perm="orders.view"><Orders /></PermissionRoute>} />
+              <Route path="/calendar" element={<PermissionRoute perm="calendar.view"><Calendar /></PermissionRoute>} />
               <Route path="/suppliers" element={<PermissionRoute perm="suppliers.view"><Suppliers /></PermissionRoute>} />
               <Route path="/expenses" element={<PermissionRoute perm="expenses.view"><Expenses /></PermissionRoute>} />
               <Route
