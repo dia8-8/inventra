@@ -160,3 +160,17 @@ gmp-place-autocomplete {
     animation: none;
   }
 }
+
+/* Map tiles in dark mode */
+.dark .leaflet-tile-pane {
+  filter: invert(1) hue-rotate(180deg) brightness(0.9) contrast(0.9);
+}
+.dark .leaflet-control-attribution,
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
+  background: #1f2937;
+  color: #e5e7eb;
+}
+.dark .leaflet-control-attribution a {
+  color: #93c5fd;
+}

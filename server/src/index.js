@@ -22,6 +22,7 @@ const platformRoutes = require("./routes/platform");
 const taxRoutes = require("./routes/taxes");
 const categoryRoutes = require("./routes/categories");
 const storageAreaRoutes = require("./routes/storageAreas");
+const deliveryRouteRoutes = require("./routes/deliveryRoutes");
 const recurringOrderRoutes = require("./routes/recurringOrders");
 const calendarRoutes = require("./routes/calendar");
 const { startRecurringScheduler } = require("./lib/recurring");
@@ -56,6 +57,7 @@ app.use("/api/platform", platformRoutes);
 app.use("/api/taxes", taxRoutes);
 app.use("/api/categories", categoryRoutes);
 app.use("/api/storage-areas", storageAreaRoutes);
+app.use("/api/delivery-routes", deliveryRouteRoutes);
 app.use("/api/recurring-orders", recurringOrderRoutes);
 app.use("/api/calendar", calendarRoutes);
 

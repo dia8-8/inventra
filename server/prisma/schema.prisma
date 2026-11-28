@@ -78,6 +78,7 @@ model User {
   expensesCreated        Expense[]            @relation("ExpenseCreatedBy")
   recurringOrdersCreated RecurringOrder[]     @relation("RecurringCreatedBy")
   recurringDeliveries    RecurringOrder[]     @relation("RecurringDriver")
+  deliveryRoutes         DeliveryRoute[]      @relation("RouteDriver")
 
   tenantId String?
   tenant   Tenant? @relation(fields: [tenantId], references: [id])
@@ -133,14 +134,19 @@ model PasswordResetToken {
 }
 
 model Customer {
-  id           String   @id @default(cuid())
-  name         String
-  phone        String?
-  address      String?
-  businessName String?
-  notes        String?
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String   @id @default(cuid())
+  name            String
+  phone           String?
+  address         String?
+  businessName    String?
+  email           String?
+  // map position of the address, looked up once for route planning (geocodedAddress = the address it belongs to)
+  lat             Float?
+  lng             Float?
+  geocodedAddress String?
+  notes           String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 
   createdById String?
   createdBy   User?   @relation("CustomerCreatedBy", fields: [createdById], references: [id])
@@ -259,6 +265,7 @@ model Order {
   recurringOrder   RecurringOrder? @relation(fields: [recurringOrderId], references: [id], onDelete: SetNull)
 
   items          OrderItem[]
+  routeStop      RouteStop?
   stockMovements StockMovement[]
   payments       Payment[]
 
@@ -410,6 +417,9 @@ model Tenant {
   taxes           Tax[]
   categories      Category[]
   storageAreas    StorageArea[]
+  deliveryRoutes  DeliveryRoute[]
+  routeStops      RouteStop[]
+  routePings      RoutePing[]
   recurringOrders RecurringOrder[]
   stockMovements  StockMovement[]
   orders          Order[]
@@ -488,5 +498,91 @@ model StorageArea {
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
   @@unique([tenantId, name])
+  @@index([tenantId])
+}
+
+// A driver's run for one day: a starting point and an ordered list of stops.
+model DeliveryRoute {
+  id            String      @id @default(cuid())
+  date          DateTime    @db.Date
+  name          String?
+  startAddress  String?
+  startLat      Float?
+  startLng      Float?
+  startTime     String      @default("08:00")
+  returnToStart Boolean     @default(true)
+  status        String      @default("PLANNED") // PLANNED, STARTED or DONE
+  // how the travel times were worked out: "google" (real roads and traffic) or "estimate"
+  provider      String?
+  totalSeconds  Int?
+  totalMeters   Int?
+  optimizedAt   DateTime?
+  startedAt     DateTime?
+  // the driver's last known position, sent by their phone while the route is under way
+  lastLat       Float?
+  lastLng       Float?
+  lastAccuracy  Float?
+  lastSpeed     Float?
+  lastSeenAt    DateTime?
+  pings         RoutePing[]
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  driverId String?
+  driver   User?   @relation("RouteDriver", fields: [driverId], references: [id], onDelete: SetNull)
+
+  stops RouteStop[]
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([tenantId, date])
+}
+
+// One place on a route: an order's customer, or any other place (a supplier pickup ...)
+model RouteStop {
+  id             String        @id @default(cuid())
+  routeId        String
+  route          DeliveryRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  position       Int
+  orderId        String?       @unique
+  order          Order?        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  label          String
+  address        String?
+  lat            Float?
+  lng            Float?
+  serviceMinutes Int           @default(10)
+  note           String?
+  // worked out by the planner: the drive from the previous stop and the arrival, in seconds after the route starts
+  legSeconds     Int?
+  legMeters      Int?
+  arrivalOffset  Int?
+  completedAt    DateTime?
+  notifiedAt     DateTime?
+  notifiedEta    Int? // minutes announced to the customer
+  notifyChannel  String?
+  createdAt      DateTime      @default(now())
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([routeId])
+  @@index([tenantId])
+}
+
+// The trail of positions a driver's phone sent during a route (for the tracking map)
+model RoutePing {
+  id       String        @id @default(cuid())
+  routeId  String
+  route    DeliveryRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  lat      Float
+  lng      Float
+  accuracy Float?
+  at       DateTime      @default(now())
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@index([routeId, at])
   @@index([tenantId])
 }

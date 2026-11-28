@@ -56,6 +56,11 @@ const customerSchema = z.object({
   phone: z.string().optional().nullable(),
   address: z.string().optional().nullable(),
   businessName: z.string().optional().nullable(),
+  email: z
+    .union([z.string().trim().email("Enter a valid email"), z.literal("")])
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? undefined : v || null)),
   notes: z.string().optional().nullable(),
 });
 

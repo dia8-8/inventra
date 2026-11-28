@@ -82,7 +82,8 @@ const GROUPS = [
     label: "Deliveries",
     permissions: [
       { key: "deliveries.view", label: "View the deliveries board" },
-      { key: "deliveries.assign", label: "Assign drivers to orders" },
+      { key: "deliveries.assign", label: "Assign drivers to orders", description: "Also plans the delivery routes" },
+      { key: "deliveries.track", label: "Track drivers live", description: "See where drivers are on the map during their routes" },
     ],
   },
   {
@@ -129,6 +130,7 @@ const IMPLIES = {
   "expenses.edit": ["expenses.view"],
   "expenses.delete": ["expenses.view"],
   "deliveries.assign": ["deliveries.view", "orders.view"],
+  "deliveries.track": ["deliveries.view"],
   "calendar.view": ["orders.view"],
   "recurring.manage": ["calendar.view", "orders.view", "orders.create"],
   "activity.delete": ["activity.view"],
@@ -148,6 +150,7 @@ const NOT_BY_DEFAULT = new Set([
   "activity.delete",
   "taxes.view",
   "recurring.manage",
+  "deliveries.track",
 ]);
 const STAFF_DEFAULT = ALL.filter((k) => !NOT_BY_DEFAULT.has(k));
 const DRIVER_DEFAULT = ["orders.view", "orders.status", "deliveries.view"];

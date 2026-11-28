@@ -309,9 +309,16 @@ export default function Calendar() {
                   </p>
                 </div>
                 {(day.orders.length > 0 || activePlanned.length > 0) && (
-                  <button type="button" onClick={() => window.print()} className="btn-secondary btn-sm print:hidden">
-                    Print day
-                  </button>
+                  <div className="flex gap-2 shrink-0 print:hidden">
+                    {canAssign && day.orders.length > 0 && (
+                      <Link to={`/deliveries?date=${selected}`} className="btn-soft btn-sm">
+                        Plan routes
+                      </Link>
+                    )}
+                    <button type="button" onClick={() => window.print()} className="btn-secondary btn-sm">
+                      Print day
+                    </button>
+                  </div>
                 )}
               </div>
 

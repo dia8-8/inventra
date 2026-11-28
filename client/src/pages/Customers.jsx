@@ -10,7 +10,7 @@ function money(n) {
   return new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(n || 0);
 }
 
-const emptyForm = { name: "", phone: "", businessName: "", address: "", notes: "" };
+const emptyForm = { name: "", phone: "", email: "", businessName: "", address: "", notes: "" };
 
 export default function Customers() {
   const notify = useNotify();
@@ -43,7 +43,7 @@ export default function Customers() {
   }
 
   function openEdit(c) {
-    setForm({ name: c.name, phone: c.phone || "", businessName: c.businessName || "", address: c.address || "", notes: c.notes || "" });
+    setForm({ name: c.name, phone: c.phone || "", email: c.email || "", businessName: c.businessName || "", address: c.address || "", notes: c.notes || "" });
     setError("");
     setEditing(c);
   }
@@ -151,6 +151,7 @@ export default function Customers() {
             <Field label="Name" required value={form.name} onChange={(v) => setForm((prev) => ({ ...prev, name: v }))} />
             <Field label="Business name" value={form.businessName} onChange={(v) => setForm((prev) => ({ ...prev, businessName: v }))} />
             <Field label="Phone" value={form.phone} onChange={(v) => setForm((prev) => ({ ...prev, phone: v }))} />
+            <Field label="Email (for delivery updates)" type="email" value={form.email} onChange={(v) => setForm((prev) => ({ ...prev, email: v }))} />
             <AddressAutocomplete label="Address" value={form.address} onChange={(v) => setForm((prev) => ({ ...prev, address: v }))} />
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Notes</label>
@@ -174,6 +175,7 @@ export default function Customers() {
             <div className="text-sm text-gray-600 dark:text-gray-300 space-y-1">
               {detail.businessName && <div>{detail.businessName}</div>}
               {detail.phone && <div>📞 {detail.phone}</div>}
+              {detail.email && <div>✉️ {detail.email}</div>}
               {detail.address && <div>📍 {detail.address}</div>}
               {detail.notes && <div className="italic">{detail.notes}</div>}
             </div>
@@ -202,11 +204,12 @@ export default function Customers() {
   );
 }
 
-function Field({ label, value, onChange, required }) {
+function Field({ label, value, onChange, required, type = "text" }) {
   return (
     <div>
       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">{label}</label>
       <input
+        type={type}
         required={required}
         value={value}
         onChange={(e) => onChange(e.target.value)}
