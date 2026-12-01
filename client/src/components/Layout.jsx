@@ -59,7 +59,6 @@ const DRIVER_NAV_ITEMS = [{ to: "/deliveries", label: "Deliveries", icon: Delive
 const MOBILE_NAV_ITEMS = [
   { to: "/", label: "Home", icon: DashboardIcon, end: true, perm: "dashboard.view" },
   { to: "/orders", label: "Orders", icon: OrdersIcon, perm: "orders.view" },
-  { to: "/customers", label: "Clients", icon: CustomersIcon, perm: "customers.view" },
   // the scanner, one tap away on a phone
   { to: "/scan", label: "Scan", icon: ScanIcon, feature: "barcode", perm: "inventory.adjust", accent: true },
   { to: "/products", label: "Products", icon: ProductsIcon, perm: "products.view" },
@@ -93,6 +92,12 @@ export default function Layout() {
 
   // Close the mobile menu when the page changes
   useEffect(() => setMenuOpen(false), [location.pathname]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e) => e.key === "Escape" && setMenuOpen(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
 
   const isDriver = user?.role === "DRIVER";
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
@@ -234,7 +239,13 @@ export default function Layout() {
         </header>
 
         {menuOpen && (
-          <div className="md:hidden bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 px-3 py-2 shadow-pop animate-scale-in">
+          <div className="md:hidden fixed inset-x-0 top-16 bottom-0 z-40 bg-gray-900/30 backdrop-blur-[1px] print:hidden" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+        )}
+        {menuOpen && (
+          <div
+            role="menu"
+            className="md:hidden fixed right-2 left-2 top-[4.25rem] z-50 max-h-[calc(100dvh-10rem)] overflow-y-auto rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 px-2 py-2 shadow-pop animate-scale-in print:hidden"
+          >
             {[...mobileExtraItems, ...adminMobileItems].map((item) => (
               <NavLink
                 key={item.to}

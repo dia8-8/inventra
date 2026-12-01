@@ -87,13 +87,13 @@ const COLORS = ["red", "orange", "amber", "lime", "emerald", "teal", "sky", "ind
 const productSchema = z.object({
   name: z.string().min(1),
   category: z.string().trim().min(1, "Choose a category").max(40),
-  unit: z.enum(["KG", "BOX", "PIECE", "BAG", "CARTON"]),
+  unit: z.enum(["KG", "BOX", "PIECE", "BAG", "CARTON", "PALLET"]),
   costPrice: z.coerce.number().nonnegative(),
   sellingPrice: z.coerce.number().nonnegative(),
   stockQty: z.coerce.number().nonnegative().optional(),
   // a second unit counted with the main one (e.g. boxes for a product sold by the kg)
   packUnit: z
-    .enum(["KG", "BOX", "PIECE", "BAG", "CARTON"])
+    .enum(["KG", "BOX", "PIECE", "BAG", "CARTON", "PALLET"])
     .optional()
     .nullable()
     .transform((v) => (v === undefined ? undefined : v || null)),

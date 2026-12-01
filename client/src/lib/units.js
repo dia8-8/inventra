@@ -1,7 +1,7 @@
 // Units and the products that count stock in two of them (e.g. kg + boxes).
 
-export const UNITS = ["KG", "BOX", "PIECE", "BAG", "CARTON"];
-const NAMES = { KG: ["kg", "kg"], BOX: ["box", "boxes"], PIECE: ["piece", "pieces"], BAG: ["bag", "bags"], CARTON: ["carton", "cartons"] };
+export const UNITS = ["KG", "BOX", "PIECE", "BAG", "CARTON", "PALLET"];
+const NAMES = { KG: ["kg", "kg"], BOX: ["box", "boxes"], PIECE: ["piece", "pieces"], BAG: ["bag", "bags"], CARTON: ["carton", "cartons"], PALLET: ["pallet", "pallets"] };
 
 export const num = (n) => Number(Number(n || 0).toFixed(3));
 export function unitName(unit, n = 2) {

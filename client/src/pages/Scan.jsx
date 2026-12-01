@@ -406,9 +406,10 @@ export default function Scan() {
     setApplying(true);
     try {
       const payload = {
-        type: out ? action.type : "IN",
+        type: action.type,
+        ...(action.type === "PRODUCTION" ? { direction: out ? "out" : "in" } : {}),
         reason: action.reason.trim() || null,
-        supplierId: !out && action.supplierId ? action.supplierId : null,
+        supplierId: action.type === "IN" && action.supplierId ? action.supplierId : null,
         lines: lines.map((l) => ({ productId: l.productId, quantity: Number(l.quantity) || 0, packQty: l.packUnit && l.packQty != null && l.packQty !== "" ? Number(l.packQty) : null, note: l.note })),
       };
       await api.post("/inventory/movements/batch", payload);
@@ -751,7 +752,16 @@ export default function Scan() {
                 </div>
               ))}
             </div>
-            {action.mode === "IN" ? (
+            {action.mode === "IN" && (
+              <label className="block text-sm text-gray-700 dark:text-gray-300">
+                Why
+                <select value={action.type} onChange={(e) => setAction({ ...action, type: e.target.value })} className="input w-full mt-1">
+                  <option value="IN">Received (delivery, purchase …)</option>
+                  <option value="PRODUCTION">Made in production</option>
+                </select>
+              </label>
+            )}
+            {action.mode === "IN" && action.type === "IN" ? (
               <label className="block text-sm text-gray-700 dark:text-gray-300">
                 Supplier (optional)
                 <select value={action.supplierId} onChange={(e) => setAction({ ...action, supplierId: e.target.value })} className="input w-full mt-1">
@@ -763,18 +773,19 @@ export default function Scan() {
                   ))}
                 </select>
               </label>
-            ) : (
+            ) : action.mode === "OUT" ? (
               <label className="block text-sm text-gray-700 dark:text-gray-300">
                 Why
                 <select value={action.type} onChange={(e) => setAction({ ...action, type: e.target.value })} className="input w-full mt-1">
-                  <option value="ADJUSTMENT">Correction (count, returned, used …)</option>
+                  <option value="ADJUSTMENT">Correction (count, returned …)</option>
                   <option value="WASTE">Waste / damaged</option>
+                  <option value="PRODUCTION">Used in production</option>
                 </select>
               </label>
-            )}
+            ) : null}
             <label className="block text-sm text-gray-700 dark:text-gray-300">
               Note (optional)
-              <input value={action.reason} onChange={(e) => setAction({ ...action, reason: e.target.value })} maxLength={200} placeholder={action.mode === "IN" ? "e.g. Monday delivery" : "e.g. Expired"} className="input w-full mt-1" />
+              <input value={action.reason} onChange={(e) => setAction({ ...action, reason: e.target.value })} maxLength={200} placeholder={action.type === "PRODUCTION" ? "e.g. Batch of sausages" : action.mode === "IN" ? "e.g. Monday delivery" : "e.g. Expired"} className="input w-full mt-1" />
             </label>
             {incomplete.length > 0 && (
               <p className="text-xs text-red-600 dark:text-red-400">
@@ -826,7 +837,18 @@ function summarize(lines) {
 // The printed list: every line, then the totals per product
 function PrintSheet({ sheet, companyName, userName }) {
   const totals = summarize(sheet.lines);
-  const title = sheet.mode === "IN" ? "Stock received" : sheet.mode === "OUT" ? (sheet.type === "WASTE" ? "Stock removed (waste)" : "Stock removed") : "Scanned items";
+  const title =
+    sheet.type === "PRODUCTION"
+      ? sheet.mode === "IN"
+        ? "Made in production"
+        : "Used in production"
+      : sheet.mode === "IN"
+        ? "Stock received"
+        : sheet.mode === "OUT"
+          ? sheet.type === "WASTE"
+            ? "Stock removed (waste)"
+            : "Stock removed"
+          : "Scanned items";
   const cell = "border-b border-gray-300 py-1.5 px-2 text-left align-top";
   return (
     <div className="hidden print:block text-black bg-white text-[12px]">

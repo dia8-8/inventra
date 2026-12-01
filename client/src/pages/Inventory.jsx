@@ -14,7 +14,7 @@ const NOT_SET = "__none";
 const chip = (on) =>
   `shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${on ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700"}`;
 
-const TYPE_LABELS = { IN: "Incoming stock", OUT: "Sale", ADJUSTMENT: "Adjustment", WASTE: "Waste / damaged" };
+const TYPE_LABELS = { IN: "Incoming stock", OUT: "Sale", ADJUSTMENT: "Adjustment", WASTE: "Waste / damaged", PRODUCTION: "Production" };
 
 export default function Inventory() {
   const notify = useNotify();
@@ -62,10 +62,25 @@ export default function Inventory() {
     setModalProduct(product);
   }
 
+  // production: what was made is added (+), what was used up is taken out (−)
+  const produce = (v) => {
+    const n = Number(v) || 0;
+    if (form.type === "PRODUCTION_IN") return Math.abs(n);
+    if (form.type === "PRODUCTION_OUT") return -Math.abs(n);
+    return n;
+  };
+
   async function handleSubmit(e) {
     e.preventDefault();
     try {
-      await api.post("/inventory/movements", { productId: modalProduct.id, ...form, quantity: Number(form.quantity) || 0, packQty: modalProduct.packUnit && form.packQty !== "" ? Number(form.packQty) : null, supplierId: form.supplierId || null });
+      await api.post("/inventory/movements", {
+        productId: modalProduct.id,
+        ...form,
+        type: form.type.startsWith("PRODUCTION") ? "PRODUCTION" : form.type,
+        quantity: produce(form.quantity),
+        packQty: modalProduct.packUnit && form.packQty !== "" ? produce(form.packQty) : null,
+        supplierId: form.type === "IN" ? form.supplierId || null : null,
+      });
       notify.success(`Stock updated for ${modalProduct.name}`);
       setModalProduct(null);
       load();
@@ -357,6 +372,8 @@ export default function Inventory() {
                 <option value="IN">Incoming stock (new delivery)</option>
                 <option value="ADJUSTMENT">Adjustment (correct a count, +/-)</option>
                 <option value="WASTE">Waste / damaged product</option>
+                <option value="PRODUCTION_IN">Production: made here (+)</option>
+                <option value="PRODUCTION_OUT">Production: used to make something (−)</option>
               </select>
             </div>
             <div>

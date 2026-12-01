@@ -25,7 +25,8 @@ router.get("/movements", requirePermission("inventory.view"), async (req, res) =
 
 const movementSchema = z.object({
   productId: z.string().min(1),
-  type: z.enum(["IN", "ADJUSTMENT", "WASTE"]),
+  // PRODUCTION: + for what was made here, - for what was used up making it
+  type: z.enum(["IN", "ADJUSTMENT", "WASTE", "PRODUCTION"]),
   quantity: z.coerce.number(),
   // how many of the product's second unit (e.g. boxes); only for products that have one
   packQty: z.coerce.number().optional().nullable(),
@@ -59,7 +60,7 @@ async function writeMovement(tx, product, plan, { type, reason, supplierId, user
       packQty: product.packUnit ? plan.packDelta : null,
       reason,
       createdById: userId,
-      supplierId: type === "IN" ? supplierId || undefined : undefined,
+      supplierId: type === "IN" ? supplierId || undefined : undefined, // not for production
     },
   });
 }
@@ -84,8 +85,10 @@ router.post("/movements", requirePermission("inventory.adjust"), async (req, res
 });
 
 const batchSchema = z.object({
-  // "IN" adds everything to stock; ADJUSTMENT or WASTE takes it out
-  type: z.enum(["IN", "ADJUSTMENT", "WASTE"]),
+  // "IN" adds everything to stock; ADJUSTMENT or WASTE takes it out;
+  // PRODUCTION adds it (made here) or takes it out (used in production), as direction says
+  type: z.enum(["IN", "ADJUSTMENT", "WASTE", "PRODUCTION"]),
+  direction: z.enum(["in", "out"]).optional(),
   reason: z.string().trim().max(200).optional().nullable(),
   supplierId: z.string().optional().nullable(),
   lines: z
@@ -106,12 +109,13 @@ router.post("/movements/batch", requirePermission("inventory.adjust"), async (re
   const parsed = batchSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: parsed.error.issues[0].message });
   const { type, reason, supplierId, lines } = parsed.data;
+  if (type === "PRODUCTION" && !parsed.data.direction) return res.status(400).json({ error: "Say whether the production adds stock or uses it" });
   if (supplierId && !(await prisma.supplier.findUnique({ where: { id: supplierId } }))) return res.status(400).json({ error: "Supplier not found" });
 
   const products = await prisma.product.findMany({ where: { id: { in: [...new Set(lines.map((l) => l.productId))] }, active: true } });
   const byId = new Map(products.map((p) => [p.id, { ...p }]));
   // removals: the quantities taken out (ADJUSTMENT lines are removals here)
-  const sign = type === "IN" ? 1 : -1;
+  const sign = type === "IN" || (type === "PRODUCTION" && parsed.data.direction === "in") ? 1 : -1;
   const plans = [];
   for (const line of lines) {
     const product = byId.get(line.productId);
@@ -124,7 +128,9 @@ router.post("/movements/batch", requirePermission("inventory.adjust"), async (re
     plans.push({ product: { ...product }, plan, line });
   }
 
-  const base = reason || (type === "IN" ? "Scanned in" : type === "WASTE" ? "Scanned out (waste)" : "Scanned out");
+  const base =
+    reason ||
+    (type === "IN" ? "Scanned in" : type === "WASTE" ? "Scanned out (waste)" : type === "PRODUCTION" ? (sign > 0 ? "Made in production" : "Used in production") : "Scanned out");
   await prisma.$transaction(async (tx) => {
     for (const { product, plan, line } of plans) {
       await writeMovement(tx, product, plan, { type, reason: line.note ? `${base} · ${line.note}` : base, supplierId, userId: req.user.id });

@@ -12,7 +12,7 @@ import Modal from "../components/Modal";
 import ScaleLabelEditor from "../components/ScaleLabelEditor";
 import { stockText, perPack, unitName } from "../lib/units";
 
-const UNITS = ["KG", "BOX", "PIECE", "BAG", "CARTON"];
+const UNITS = ["KG", "BOX", "PIECE", "BAG", "CARTON", "PALLET"];
 
 function money(n) {
   return new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(n || 0);
