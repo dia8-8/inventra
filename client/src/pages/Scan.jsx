@@ -251,18 +251,22 @@ export default function Scan() {
     return other === "PIECE" && gs1?.count ? gs1.count : 1;
   }
 
-  // Puts a scan in the list. Plain barcodes of the same product add up on one line;
-  // labels with a weight (a case, a scale label) each get their own line.
+  // Puts a scan in the list. Every scan counts: scanning a code that is already in the list adds it
+  // again on that line (× 2, × 3 …). Plain barcodes of one product share a line; labels with a weight
+  // (a case, a scale label) get a line per label, which doubles when the same label is scanned again.
   function addLine(product, { code, kind, weightKg = null, count = null, note = null }) {
     // stock is kept to 0.01
     const amounts = scanAmounts(product, { weightKg: weightKg == null ? null : Math.round(weightKg * 100) / 100, count, perScan: perScan() });
+    const matches = (l) => (kind === "plain" ? l.kind === "plain" && l.productId === product.id : l.code === code);
+    const existing = lines.find(matches);
+    const times = existing ? (existing.scans || 1) + 1 : 1;
     setLines((prev) => {
-      if (kind === "plain") {
-        const same = prev.find((l) => l.kind === "plain" && l.productId === product.id);
-        if (same) {
-          const add = (a, b) => (a == null && b == null ? null : num((a || 0) + (b || 0)));
-          return prev.map((l) => (l === same ? { ...l, quantity: add(l.quantity, amounts.quantity), packQty: add(l.packQty, amounts.packQty), scans: (l.scans || 1) + 1, time: Date.now() } : l));
-        }
+      const same = prev.find(matches);
+      if (same) {
+        const add = (a, b) => (a == null && b == null ? null : num((a || 0) + (b || 0)));
+        // the line moves to the top, so the last scan is always the first line
+        const merged = { ...same, quantity: add(same.quantity, amounts.quantity), packQty: add(same.packQty, amounts.packQty), scans: (same.scans || 1) + 1, time: Date.now() };
+        return [merged, ...prev.filter((l) => l !== same)];
       }
       return [
         {
@@ -285,7 +289,7 @@ export default function Scan() {
     });
     confirmScan();
     const what = [amounts.packQty != null && product.packUnit ? amount(amounts.packQty, product.packUnit) : null, amounts.quantity != null ? amount(amounts.quantity, product.unit) : null].filter(Boolean).join(" · ");
-    setStatus({ type: "added", product, what, missing: amounts.quantity == null || (product.packUnit && amounts.packQty == null) });
+    setStatus({ type: "added", product, what, times, missing: amounts.quantity == null || (product.packUnit && amounts.packQty == null) });
   }
 
   async function handleScan(rawCode, fromCamera = false) {
@@ -302,10 +306,6 @@ export default function Scan() {
       // Supplier case labels: the product code, the weight and often a serial number in one barcode
       const gs1 = parseGs1(code);
       if (gs1) {
-        if (gs1.serial && lines.some((l) => l.code === code)) {
-          setStatus({ type: "duplicate", message: `This case (serial ${gs1.serial}) is already in the list.` });
-          return;
-        }
         const product = await lookupFirst(gtinVariants(gs1.gtin));
         if (product) return addLine(product, { code, kind: "case", weightKg: gs1.netWeightKg ?? null, count: caseCount(product, gs1), note: describeGs1(gs1) });
         setStatus({ type: "notfound", code: gs1.gtin, raw: code, gs1 });
@@ -452,6 +452,7 @@ export default function Scan() {
                       <div className="max-w-full truncate rounded-full bg-green-600/95 text-white text-sm font-medium px-4 py-2 shadow-lg">
                         ✓ {added.product.name}
                         {added.what && ` · ${added.what}`}
+                        {added.times > 1 && <span className="ml-1 font-bold">(× {added.times})</span>}
                       </div>
                     </div>
                   )}
@@ -523,11 +524,11 @@ export default function Scan() {
               <div className="rounded-xl bg-green-50 dark:bg-green-900/20 px-3 py-2 text-sm text-green-700 dark:text-green-300" role="status">
                 ✓ <span className="font-semibold">{added.product.name}</span>
                 {added.what && ` · ${added.what}`}
+                        {added.times > 1 && <span className="ml-1 font-bold">(× {added.times})</span>}
                 {added.missing && <span className="block text-xs text-amber-700 dark:text-amber-300">Fill in the missing amount on its line.</span>}
               </div>
             )}
             {added?.missing && cameraOn && <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{added.product.name}: fill in the missing amount on its line.</div>}
-            {status?.type === "duplicate" && <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">{status.message}</div>}
             {status?.type === "error" && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">{status.message}</div>}
             {status?.type === "notfound" && (
               <div className="rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-900/40 p-3 space-y-2">

@@ -8,6 +8,7 @@
 // zoom and the flashlight.
 import { BarcodeDetector as ZXingBarcodeDetector, prepareZXingModule } from "barcode-detector/ponyfill";
 import zxingWasmUrl from "zxing-wasm/reader/zxing_reader.wasm?url";
+import { parseGs1, gtinCheckDigitOk } from "./gs1";
 
 // Serve the decoder from our own site instead of a public CDN
 prepareZXingModule({
@@ -17,11 +18,25 @@ prepareZXingModule({
 });
 
 // Everything a food distributor is likely to meet: retail codes, supplier case labels
-// (GS1-128 is Code 128), GS1 DataBar on fresh meat, and QR / Data Matrix.
-const WANTED = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "code_93", "codabar", "itf", "databar", "databar_expanded", "data_matrix", "qr_code"];
+// (GS1-128 is Code 128), carton ITF-14, GS1 DataBar on fresh meat, and QR / Data Matrix.
+// Code 39, Code 93 and Codabar are left out: they are rare here and a dense case label
+// seen half in focus too easily "reads" as one of them.
+const WANTED = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "itf", "databar", "databar_expanded", "data_matrix", "qr_code"];
 // formats without a strong checksum: only accept them once the same value is read twice in a row
-const NEEDS_CONFIRMATION = new Set(["code_39", "codabar", "itf"]);
+const NEEDS_CONFIRMATION = new Set(["itf"]);
 const SCAN_INTERVAL_MS = 90;
+const FULL_FRAME_EVERY = 4; // every 4th look is at the whole picture, in case the code is outside the box
+const MAX_CROP_WIDTH = 1600;
+
+// The aim box drawn on the screen, as a share of the camera view (see the Scan page)
+export const AIM_BOX = { width: 0.88, height: 0.42, maxHeightPx: 180 };
+
+// A read we can trust: ITF only as a carton code (ITF-14 with a valid check digit)
+function trustworthy(code) {
+  if (!code?.rawValue) return false;
+  if (code.format === "itf") return /^\d{14}$/.test(code.rawValue) && gtinCheckDigitOk(code.rawValue);
+  return true;
+}
 
 async function makeDetector() {
   const Native = globalThis.BarcodeDetector;
@@ -95,6 +110,38 @@ export class CameraScanner {
     };
   }
 
+  // The part of the camera picture inside the aim box (plus a margin), in the picture's own pixels.
+  // The video is shown with object-fit: cover, so the screen shows only the middle of the picture.
+  aimRegion() {
+    const v = this.video;
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    const cw = v.clientWidth;
+    const ch = v.clientHeight;
+    if (!vw || !vh || !cw || !ch) return null;
+    const scale = Math.max(cw / vw, ch / vh); // screen px per picture px
+    const boxW = (cw * AIM_BOX.width) / scale;
+    const boxH = Math.min(ch * AIM_BOX.height, AIM_BOX.maxHeightPx) / scale;
+    // a little room around the box: people don't aim perfectly
+    const w = Math.min(vw, boxW * 1.1);
+    const h = Math.min(vh, boxH * 1.6);
+    return { x: Math.round((vw - w) / 2), y: Math.round((vh - h) / 2), w: Math.round(w), h: Math.round(h) };
+  }
+
+  // what to read this time: usually just the aim box, sometimes the whole picture
+  frame() {
+    this.looks = (this.looks || 0) + 1;
+    const r = this.looks % FULL_FRAME_EVERY === 0 ? null : this.aimRegion();
+    if (!r) return { source: this.video, region: null };
+    const scale = Math.min(1, MAX_CROP_WIDTH / r.w);
+    if (!this.canvas) this.canvas = document.createElement("canvas");
+    this.canvas.width = Math.round(r.w * scale);
+    this.canvas.height = Math.round(r.h * scale);
+    const ctx = this.canvas.getContext("2d", { willReadFrequently: true });
+    ctx.drawImage(this.video, r.x, r.y, r.w, r.h, 0, 0, this.canvas.width, this.canvas.height);
+    return { source: this.canvas, region: r };
+  }
+
   loop() {
     if (!this.running) return;
     this.timer = setTimeout(async () => {
@@ -102,8 +149,9 @@ export class CameraScanner {
       if (!this.busy && this.video.readyState >= 2) {
         this.busy = true;
         try {
-          const found = await this.detector.detect(this.video);
-          this.handle(found);
+          const { source } = this.frame();
+          const found = await this.detector.detect(source);
+          this.handle(found, source);
         } catch {
           /* a frame that couldn't be read: try the next one */
         } finally {
@@ -114,15 +162,21 @@ export class CameraScanner {
     }, SCAN_INTERVAL_MS);
   }
 
-  handle(found) {
-    if (!found?.length) {
+  handle(found, source) {
+    const usable = (found || []).filter(trustworthy);
+    if (!usable.length) {
       this.pending = null;
       return;
     }
-    // the biggest code in view is the one being aimed at
-    const area = (b) => (b.boundingBox ? b.boundingBox.width * b.boundingBox.height : 0);
-    const best = [...found].sort((a, b) => area(b) - area(a))[0];
-    if (!best.rawValue) return;
+    // several codes in view: a supplier case label first, then the one nearest the middle, then the longest
+    const cx = (source?.width || source?.videoWidth || 0) / 2;
+    const cy = (source?.height || source?.videoHeight || 0) / 2;
+    const distance = (b) => (b.boundingBox ? Math.hypot(b.boundingBox.x + b.boundingBox.width / 2 - cx, b.boundingBox.y + b.boundingBox.height / 2 - cy) : 0);
+    const rank = (b) => [parseGs1(b.rawValue) ? 0 : 1, distance(b), -b.rawValue.length];
+    const best = [...usable].sort((a, b) => {
+      const [ra, rb] = [rank(a), rank(b)];
+      return ra[0] - rb[0] || ra[1] - rb[1] || ra[2] - rb[2];
+    })[0];
     if (NEEDS_CONFIRMATION.has(best.format)) {
       if (this.pending?.value !== best.rawValue) {
         this.pending = { value: best.rawValue, format: best.format };
