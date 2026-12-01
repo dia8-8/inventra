@@ -6,6 +6,7 @@ import { scanAmounts, unitName, amount, num } from "../lib/units";
 import { useNotify, errorMessage } from "../context/NotifyContext";
 import { useAuth } from "../context/AuthContext";
 import Modal from "../components/Modal";
+import QuickProductForm from "../components/QuickProductForm";
 
 const LIST_KEY = "inventra.scanList";
 const loadList = () => {
@@ -22,7 +23,8 @@ const lineId = () => `${Date.now().toString(36)}${Math.random().toString(36).sli
 // all at once; lines can be corrected or removed before that, and the list can be printed.
 export default function Scan() {
   const notify = useNotify();
-  const { user } = useAuth();
+  const { user, can } = useAuth();
+  const [creating, setCreating] = useState(null); // the unknown scan a new product is being made for
   const [quantity, setQuantity] = useState("1");
   const [suppliers, setSuppliers] = useState([]);
   const [products, setProducts] = useState([]);
@@ -265,7 +267,7 @@ export default function Scan() {
       if (same) {
         const add = (a, b) => (a == null && b == null ? null : num((a || 0) + (b || 0)));
         // the line moves to the top, so the last scan is always the first line
-        const merged = { ...same, quantity: add(same.quantity, amounts.quantity), packQty: add(same.packQty, amounts.packQty), scans: (same.scans || 1) + 1, time: Date.now() };
+        const merged = { ...same, eachQty: same.eachQty ?? amounts.quantity, eachPack: same.eachPack ?? amounts.packQty, quantity: add(same.quantity, amounts.quantity), packQty: add(same.packQty, amounts.packQty), scans: (same.scans || 1) + 1, time: Date.now() };
         return [merged, ...prev.filter((l) => l !== same)];
       }
       return [
@@ -278,6 +280,8 @@ export default function Scan() {
           packUnit: product.packUnit || null,
           quantity: amounts.quantity,
           packQty: amounts.packQty,
+          eachQty: amounts.quantity,
+          eachPack: amounts.packQty,
           code,
           kind,
           note,
@@ -337,6 +341,12 @@ export default function Scan() {
   handleScanRef.current = handleScan;
 
   // an unknown code: remember it on a product, then put the scan in the list
+  // a code that wasn't known, now that it belongs to a product
+  function addUnknown(product, scan) {
+    if (scan.gs1) addLine(product, { code: scan.raw, kind: "case", weightKg: scan.gs1.netWeightKg ?? null, count: caseCount(product, scan.gs1), note: describeGs1(scan.gs1) });
+    else addLine(product, { code: scan.raw, kind: "plain" });
+  }
+
   async function linkAndAdd() {
     if (!linkProductId || !status?.code) return;
     setProcessing(true);
@@ -347,8 +357,7 @@ export default function Scan() {
         : { barcode: status.code };
       const { data: product } = await api.patch(`/products/${linkProductId}`, body);
       setProducts((prev) => prev.map((p) => (p.id === product.id ? product : p)));
-      if (status.gs1) addLine(product, { code: status.raw, kind: "case", weightKg: status.gs1.netWeightKg ?? null, count: caseCount(product, status.gs1), note: describeGs1(status.gs1) });
-      else addLine(product, { code: status.raw, kind: "plain" });
+      addUnknown(product, status);
       setLinkProductId("");
     } catch (err) {
       setStatus({ type: "error", message: err.response?.data?.error || "Could not link barcode" });
@@ -358,6 +367,29 @@ export default function Scan() {
   }
 
   const updateLine = (id, patch) => setLines((prev) => prev.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+
+  // what one scan of this line is worth (older saved lines: the total divided by the count)
+  const eachOf = (l) => ({
+    qty: l.eachQty ?? (l.quantity != null ? l.quantity / (l.scans || 1) : null),
+    pack: l.eachPack ?? (l.packQty != null ? l.packQty / (l.scans || 1) : null),
+  });
+  // − / + on a line: the count changes and its amounts are worked out again
+  function setCount(l, n) {
+    const scans = Math.max(1, Math.min(999, Math.round(n) || 1));
+    const each = eachOf(l);
+    updateLine(l.id, {
+      scans,
+      eachQty: each.qty,
+      eachPack: each.pack,
+      quantity: each.qty == null ? l.quantity : num(each.qty * scans),
+      packQty: each.pack == null ? l.packQty : num(each.pack * scans),
+    });
+  }
+  // typing an amount by hand: the per-scan value follows, so − / + keep working from it
+  const editAmount = (l, key, value) => {
+    const v = value === "" ? null : Number(value);
+    updateLine(l.id, { [key]: v, [key === "quantity" ? "eachQty" : "eachPack"]: v == null ? null : v / (l.scans || 1) });
+  };
   const removeLine = (id) => setLines((prev) => prev.filter((l) => l.id !== id));
 
   async function clearList() {
@@ -536,6 +568,12 @@ export default function Scan() {
                   Unknown code <span className="font-mono break-all">{status.code}</span>
                 </div>
                 {status.gs1 && <div className="text-xs text-amber-700/80 dark:text-amber-300/80">{describeGs1(status.gs1)}</div>}
+                {can("products.create") && (
+                  <button type="button" onClick={() => setCreating(status)} className="btn-primary w-full">
+                    + Create a new product with this code
+                  </button>
+                )}
+                {products.length > 0 && can("products.create") && <div className="text-center text-[11px] text-amber-700/80 dark:text-amber-300/80">or it is a product you already have:</div>}
                 <select value={linkProductId} onChange={(e) => setLinkProductId(e.target.value)} className="input w-full" aria-label="Product to link this barcode to">
                   <option value="">Which product is it?</option>
                   {products.map((p) => (
@@ -545,7 +583,7 @@ export default function Scan() {
                   ))}
                 </select>
                 <div className="flex gap-2">
-                  <button type="button" onClick={linkAndAdd} disabled={!linkProductId || processing} className="btn-primary flex-1">
+                  <button type="button" onClick={linkAndAdd} disabled={!linkProductId || processing} className={`${can("products.create") ? "btn-secondary" : "btn-primary"} flex-1`}>
                     Link &amp; add to list
                   </button>
                   <button type="button" onClick={() => setStatus(null)} className="btn-ghost">
@@ -599,7 +637,6 @@ export default function Scan() {
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium leading-snug dark:text-gray-100">
                               {l.name}
-                              {l.scans > 1 && <span className="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">× {l.scans}</span>}
                             </div>
                             <div className="text-[11px] text-gray-500 dark:text-gray-400 truncate">{l.note || `barcode ${l.code}`}</div>
                           </div>
@@ -607,23 +644,41 @@ export default function Scan() {
                             ✕
                           </button>
                         </div>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                          <div className="flex items-center rounded-lg border border-gray-200 dark:border-gray-600 overflow-hidden" role="group" aria-label={`How many times ${l.name} is counted`}>
+                            <button type="button" onClick={() => (l.scans || 1) > 1 ? setCount(l, (l.scans || 1) - 1) : removeLine(l.id)} aria-label={(l.scans || 1) > 1 ? "One less" : `Remove ${l.name}`} className="h-8 w-7 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 active:bg-gray-200">
+                              −
+                            </button>
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              min="1"
+                              step="1"
+                              value={l.scans || 1}
+                              onChange={(e) => e.target.value !== "" && setCount(l, Number(e.target.value))}
+                              aria-label={`Count of ${l.name}`}
+                              className="w-9 h-8 text-center text-sm font-semibold bg-transparent border-x border-gray-200 dark:border-gray-600 dark:text-gray-100 focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
+                            />
+                            <button type="button" onClick={() => setCount(l, (l.scans || 1) + 1)} aria-label="One more" className="h-8 w-7 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 active:bg-gray-200">
+                              +
+                            </button>
+                          </div>
                           {l.packUnit && (
-                            <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                            <label className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
                               <input
                                 type="number"
                                 inputMode="numeric"
                                 min="0"
                                 step="1"
                                 value={l.packQty ?? ""}
-                                onChange={(e) => updateLine(l.id, { packQty: e.target.value === "" ? null : Number(e.target.value) })}
-                                className="input !py-1 !px-2 w-16 text-right"
+                                onChange={(e) => editAmount(l, "packQty", e.target.value)}
+                                className="input !py-1 !px-1.5 w-14 text-right"
                                 aria-label={`${unitName(l.packUnit)} of ${l.name}`}
                               />
                               {unitName(l.packUnit)}
                             </label>
                           )}
-                          <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
+                          <label className="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
                             <input
                               type="number"
                               inputMode="decimal"
@@ -631,8 +686,8 @@ export default function Scan() {
                               step="0.01"
                               value={l.quantity ?? ""}
                               placeholder={l.quantity == null ? "?" : ""}
-                              onChange={(e) => updateLine(l.id, { quantity: e.target.value === "" ? null : Number(e.target.value) })}
-                              className={`input !py-1 !px-2 w-20 text-right ${l.quantity == null ? "!border-amber-400" : ""}`}
+                              onChange={(e) => editAmount(l, "quantity", e.target.value)}
+                              className={`input !py-1 !px-1.5 w-[4.5rem] text-right ${l.quantity == null ? "!border-amber-400" : ""}`}
                               aria-label={`${unitName(l.unit)} of ${l.name}`}
                             />
                             {unitName(l.unit)}
@@ -731,6 +786,21 @@ export default function Scan() {
             </button>
           </div>
         </Modal>
+      )}
+
+      {creating && (
+        <QuickProductForm
+          code={creating.code}
+          gs1={creating.gs1}
+          describe={creating.gs1 ? describeGs1(creating.gs1) : null}
+          onClose={() => setCreating(null)}
+          onCreated={(product) => {
+            setProducts((prev) => [...prev, product].sort((a, b) => a.name.localeCompare(b.name)));
+            addUnknown(product, creating);
+            setCreating(null);
+            notify.success(`${product.name} created`);
+          }}
+        />
       )}
 
       {printing && <PrintSheet sheet={printing} companyName={companyName} userName={user?.name} />}

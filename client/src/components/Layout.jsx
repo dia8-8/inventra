@@ -60,6 +60,8 @@ const MOBILE_NAV_ITEMS = [
   { to: "/", label: "Home", icon: DashboardIcon, end: true, perm: "dashboard.view" },
   { to: "/orders", label: "Orders", icon: OrdersIcon, perm: "orders.view" },
   { to: "/customers", label: "Clients", icon: CustomersIcon, perm: "customers.view" },
+  // the scanner, one tap away on a phone
+  { to: "/scan", label: "Scan", icon: ScanIcon, feature: "barcode", perm: "inventory.adjust", accent: true },
   { to: "/products", label: "Products", icon: ProductsIcon, perm: "products.view" },
   { to: "/inventory", label: "Stock", icon: InventoryIcon, perm: "inventory.view" },
 ];
@@ -285,23 +287,30 @@ export default function Layout() {
       </div>
 
       {/* Mobile bottom nav */}
-      <nav className="md:hidden print:!hidden fixed bottom-0 inset-x-0 bg-white/90 dark:bg-gray-800/90 backdrop-blur-md border-t border-gray-200/80 dark:border-gray-700/70 flex justify-around py-1.5 z-30 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
+      <nav className="md:hidden print:!hidden fixed bottom-0 inset-x-0 bg-white/90 dark:bg-gray-800/90 backdrop-blur-md border-t border-gray-200/80 dark:border-gray-700/70 grid py-1.5 z-30 pb-[max(0.375rem,env(safe-area-inset-bottom))]" style={{ gridTemplateColumns: `repeat(${mobileBottomItems.length}, minmax(0, 1fr))` }}>
         {mobileBottomItems.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}
             end={item.end}
             className={({ isActive }) =>
-              `relative flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+              `relative flex flex-col items-center gap-0.5 px-1 py-1 rounded-xl text-[11px] font-medium transition-colors min-w-0 ${
                 isActive ? "text-brand-600 dark:text-brand-300" : "text-gray-500 dark:text-gray-400"
               }`
             }
           >
             {({ isActive }) => (
               <>
-                {isActive && <span className="absolute -top-1.5 h-1 w-8 rounded-b-full bg-brand-500" />}
-                <item.icon className="w-5 h-5" />
-                {item.label}
+                {isActive && !item.accent && <span className="absolute -top-1.5 h-1 w-8 rounded-b-full bg-brand-500" />}
+                {item.accent ? (
+                  // the scanner stands out: a round button raised above the bar
+                  <span className={`-mt-5 h-12 w-12 rounded-full flex items-center justify-center text-white shadow-lg ring-4 ring-white dark:ring-gray-800 ${isActive ? "bg-brand-600" : "bg-brand-500"}`}>
+                    <item.icon className="w-6 h-6" />
+                  </span>
+                ) : (
+                  <item.icon className="w-5 h-5" />
+                )}
+                <span className="truncate max-w-full">{item.label}</span>
               </>
             )}
           </NavLink>
