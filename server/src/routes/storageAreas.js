@@ -3,6 +3,7 @@ const { z } = require("zod");
 const prisma = require("../lib/prisma");
 const { requireAuth, requirePermission, requireAnyPermission } = require("../middleware/auth");
 const { logActivity } = require("../lib/activityLog");
+const { placeAll } = require("../lib/stockLocations");
 
 // Where stock is kept (fridge, freezer, dry storage ...): the level above categories in Inventory.
 const router = express.Router();
@@ -30,9 +31,15 @@ const areaSchema = z.object({
 const nameTaken = (name, exceptId) => prisma.storageArea.findFirst({ where: { name: { equals: name, mode: "insensitive" }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
 
 async function withCounts(areas) {
-  const counts = await prisma.product.groupBy({ by: ["storageAreaId"], where: { active: true, storageAreaId: { in: areas.map((a) => a.id) } }, _count: { _all: true } });
-  const countOf = new Map(counts.map((c) => [c.storageAreaId, c._count._all]));
-  return areas.map((a) => ({ ...a, productCount: countOf.get(a.id) || 0 }));
+  const ids = areas.map((a) => a.id);
+  const [main, stocked] = await Promise.all([
+    prisma.product.findMany({ where: { active: true, storageAreaId: { in: ids } }, select: { id: true, storageAreaId: true } }),
+    prisma.stockLocation.findMany({ where: { storageAreaId: { in: ids }, product: { active: true } }, select: { productId: true, storageAreaId: true } }),
+  ]);
+  const sets = new Map(ids.map((id) => [id, new Set()]));
+  for (const p of main) sets.get(p.storageAreaId).add(p.id);
+  for (const l of stocked) sets.get(l.storageAreaId).add(l.productId);
+  return areas.map((a) => ({ ...a, productCount: sets.get(a.id).size }));
 }
 
 router.get("/", requireAnyPermission("products.view", "inventory.view", "inventory.adjust", "orders.create", "orders.edit"), async (req, res) => {
@@ -83,7 +90,17 @@ router.delete("/:id", requirePermission("products.edit"), async (req, res) => {
   }
   const moved = await prisma.$transaction(async (tx) => {
     const { count } = await tx.product.updateMany({ where: { storageAreaId: area.id }, data: { storageAreaId: target ? target.id : null } });
-    await tx.storageArea.delete({ where: { id: area.id } });
+    if (target) {
+      const here = await tx.stockLocation.findMany({ where: { storageAreaId: area.id } });
+      for (const l of here) {
+        await tx.stockLocation.upsert({
+          where: { productId_storageAreaId: { productId: l.productId, storageAreaId: target.id } },
+          update: { qty: { increment: l.qty }, packQty: { increment: l.packQty } },
+          create: { productId: l.productId, storageAreaId: target.id, qty: l.qty, packQty: l.packQty },
+        });
+      }
+    }
+    await tx.storageArea.delete({ where: { id: area.id } }); // its stock rows go with it
     return count;
   });
   await logActivity({ userId: req.user.id, action: "DELETE", entityType: "StorageArea", entityId: area.id, details: { name: area.name, movedTo: target?.name || null, products: moved } });
@@ -97,6 +114,9 @@ router.post("/assign", requirePermission("products.edit"), async (req, res) => {
   const { productIds, storageAreaId } = parsed.data;
   if (storageAreaId && !(await prisma.storageArea.findUnique({ where: { id: storageAreaId } }))) return res.status(404).json({ error: "Storage area not found" });
   const { count } = await prisma.product.updateMany({ where: { id: { in: productIds } }, data: { storageAreaId } });
+  await prisma.$transaction(async (tx) => {
+    for (const id of productIds) await placeAll(tx, id, storageAreaId);
+  });
   await logActivity({ userId: req.user.id, action: "UPDATE", entityType: "Product", entityId: null, details: { storageAreaId, products: count } });
   res.json({ updated: count });
 });

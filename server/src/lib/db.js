@@ -17,6 +17,7 @@ const TENANT_MODELS = new Set([
   "Tax",
   "Category",
   "StorageArea",
+  "StockLocation",
   "DeliveryRoute",
   "RouteStop",
   "RoutePing",

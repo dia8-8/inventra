@@ -224,7 +224,7 @@ export default function Products() {
                   </div>
                   <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
                     <span className="capitalize">{p.category}</span>
-                    {[p.storageArea?.name, p.supplier?.name, p.barcode ? `#${p.barcode}` : null, p.barcodes?.length ? `+${p.barcodes.length} more barcode${p.barcodes.length === 1 ? "" : "s"}` : null]
+                    {[(p.locations || []).length > 1 ? storageAreas.filter((a) => p.locations.some((l) => l.storageAreaId === a.id)).map((a) => a.name).join(" + ") : p.storageArea?.name, p.supplier?.name, p.barcode ? `#${p.barcode}` : null, p.barcodes?.length ? `+${p.barcodes.length} more barcode${p.barcodes.length === 1 ? "" : "s"}` : null]
                       .filter(Boolean)
                       .map((part) => ` · ${part}`)
                       .join("")}
@@ -339,9 +339,9 @@ export default function Products() {
             </div>
             {storageAreas.length > 0 && (
               <div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Storage</label>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Main storage area</label>
                 <select value={form.storageAreaId} onChange={(e) => setForm({ ...form, storageAreaId: e.target.value })} className="input w-full">
-                  <option value="">Not set</option>
+                  <option value="">None</option>
                   {storageAreas.map((a) => (
                     <option key={a.id} value={a.id}>
                       {a.name}
@@ -349,6 +349,7 @@ export default function Products() {
                     </option>
                   ))}
                 </select>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">New stock goes here. It can be kept in several areas: use Move on the Inventory page.</p>
               </div>
             )}
             <div className="grid grid-cols-2 gap-3">

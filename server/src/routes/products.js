@@ -6,6 +6,7 @@ const { requireAuth, requirePermission, requireAnyPermission, requireFeature } =
 const { logActivity } = require("../lib/activityLog");
 const { resolveCategory } = require("../lib/categories");
 const { readScaleLabel } = require("../lib/scaleLabel");
+const { placeAll } = require("../lib/stockLocations");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -15,6 +16,8 @@ router.use(requireAuth);
 const PRODUCT_INCLUDE = {
   supplier: { select: { id: true, name: true } },
   storageArea: { select: { id: true, name: true, kind: true, temperature: true } },
+  // how much is in each storage area
+  locations: { select: { storageAreaId: true, qty: true, packQty: true } },
   barcodes: { select: { id: true, code: true, label: true }, orderBy: { createdAt: "asc" } },
 };
 
@@ -190,6 +193,7 @@ router.post("/", requirePermission("products.create"), async (req, res) => {
 
   try {
     const created = await prisma.product.create({ data });
+    if (created.storageAreaId && (Number(created.stockQty) > 0 || Number(created.packStock) > 0)) await placeAll(prisma, created.id, created.storageAreaId);
     if (cleaned.extras.length) {
       await prisma.productBarcode.createMany({ data: cleaned.extras.map((e) => ({ productId: created.id, code: e.code, label: e.label })) });
     }
@@ -214,7 +218,7 @@ router.patch("/:id", requirePermission("products.edit"), async (req, res) => {
     return res.status(400).json({ error: "Storage area not found" });
   }
 
-  const existing = await prisma.product.findUnique({ where: { id: req.params.id }, include: { barcodes: true } });
+  const existing = await prisma.product.findUnique({ where: { id: req.params.id }, include: { barcodes: true, locations: true } });
   if (!existing) return res.status(404).json({ error: "Product not found" });
 
   const unit = data.unit ?? existing.unit;
@@ -239,6 +243,10 @@ router.patch("/:id", requirePermission("products.edit"), async (req, res) => {
 
   try {
     await prisma.product.update({ where: { id: existing.id }, data });
+    if (data.storageAreaId !== undefined && data.storageAreaId !== existing.storageAreaId) {
+      const elsewhere = existing.locations.some((l) => l.storageAreaId !== existing.storageAreaId && (Number(l.qty) > 0 || Number(l.packQty) > 0));
+      if (!elsewhere) await placeAll(prisma, existing.id, data.storageAreaId);
+    }
     if (extras !== null) {
       await prisma.productBarcode.deleteMany({ where: { productId: existing.id } });
       if (extras.length) await prisma.productBarcode.createMany({ data: extras.map((e) => ({ productId: existing.id, code: e.code, label: e.label })) });

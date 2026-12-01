@@ -6,6 +6,13 @@ let cache = null;
 let pending = null;
 const listeners = new Set();
 
+// Another account signs in: forget the old company's list
+export function forgetStorageAreas() {
+  cache = null;
+  pending = null;
+  listeners.forEach((fn) => fn([]));
+}
+
 export function reloadStorageAreas() {
   pending = api
     .get("/storage-areas")

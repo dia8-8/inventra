@@ -7,6 +7,7 @@ const { logActivity } = require("../lib/activityLog");
 const { Prisma } = require("@prisma/client");
 const { createOrder, priceOrder, OrderError } = require("../lib/orderService");
 const { isDay, toDate, fromDate } = require("../lib/days");
+const { shiftLocations } = require("../lib/stockLocations");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -200,6 +201,7 @@ router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
   const updated = await prisma.$transaction(async (tx) => {
     for (const oldItem of order.items) {
       await tx.product.update({ where: { id: oldItem.productId }, data: { stockQty: { increment: Number(oldItem.quantity) }, ...(Number(oldItem.packQty) ? { packStock: { increment: Number(oldItem.packQty) } } : {}) } });
+      await shiftLocations(tx, oldItem.productId, Number(oldItem.quantity), Number(oldItem.packQty || 0));
       await tx.stockMovement.create({
         data: {
           productId: oldItem.productId,
@@ -236,6 +238,7 @@ router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
 
     for (const li of lineItems) {
       await tx.product.update({ where: { id: li.productId }, data: { stockQty: { decrement: li.quantity }, ...(li.packQty ? { packStock: { decrement: li.packQty } } : {}) } });
+      await shiftLocations(tx, li.productId, -li.quantity, -(li.packQty || 0));
       await tx.stockMovement.create({
         data: {
           productId: li.productId,
@@ -321,6 +324,7 @@ router.patch("/:id/status", requirePermission("orders.status"), async (req, res)
     if (status === "CANCELLED" && order.status !== "CANCELLED") {
       for (const item of order.items) {
         await tx.product.update({ where: { id: item.productId }, data: { stockQty: { increment: Number(item.quantity) }, ...(Number(item.packQty) ? { packStock: { increment: Number(item.packQty) } } : {}) } });
+        await shiftLocations(tx, item.productId, Number(item.quantity), Number(item.packQty || 0));
         await tx.stockMovement.create({
           data: {
             productId: item.productId,
@@ -357,6 +361,7 @@ router.delete("/:id", requirePermission("orders.delete"), async (req, res) => {
     if (holdsStock) {
       for (const item of order.items) {
         await tx.product.update({ where: { id: item.productId }, data: { stockQty: { increment: Number(item.quantity) }, ...(Number(item.packQty) ? { packStock: { increment: Number(item.packQty) } } : {}) } });
+        await shiftLocations(tx, item.productId, Number(item.quantity), Number(item.packQty || 0));
         await tx.stockMovement.create({
           data: {
             productId: item.productId,

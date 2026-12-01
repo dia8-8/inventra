@@ -4,6 +4,7 @@ const prisma = require("./prisma");
 const { getTenantSettings } = require("./settings");
 const { computeOrderTaxes, round2 } = require("./tax");
 const { toDate } = require("./days");
+const { shiftLocations } = require("./stockLocations");
 
 class OrderError extends Error {
   constructor(status, message) {
@@ -106,6 +107,7 @@ async function createOrder({ customerId, items, discount = 0, deliveryFee = 0, n
 
     for (const li of lineItems) {
       await tx.product.update({ where: { id: li.productId }, data: { stockQty: { decrement: li.quantity }, ...(li.packQty ? { packStock: { decrement: li.packQty } } : {}) } });
+      await shiftLocations(tx, li.productId, -li.quantity, -(li.packQty || 0));
       await tx.stockMovement.create({
         data: {
           productId: li.productId,

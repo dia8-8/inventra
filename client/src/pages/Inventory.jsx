@@ -14,7 +14,8 @@ const NOT_SET = "__none";
 const chip = (on) =>
   `shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition ${on ? "bg-gray-900 text-white dark:bg-white dark:text-gray-900" : "bg-white dark:bg-gray-800 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700"}`;
 
-const TYPE_LABELS = { IN: "Incoming stock", OUT: "Sale", ADJUSTMENT: "Adjustment", WASTE: "Waste / damaged", PRODUCTION: "Production" };
+const TYPE_LABELS = { IN: "Incoming stock", OUT: "Sale", ADJUSTMENT: "Adjustment", WASTE: "Waste / damaged", PRODUCTION: "Production", TRANSFER: "Moved" };
+const r2 = (n) => Math.round(Number(n) * 100) / 100;
 
 export default function Inventory() {
   const notify = useNotify();
@@ -24,6 +25,7 @@ export default function Inventory() {
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalProduct, setModalProduct] = useState(null);
+  const [moving, setMoving] = useState(null); // { product, from, to, quantity, packQty }
   const [form, setForm] = useState({ type: "IN", quantity: "", packQty: "", reason: "", supplierId: "" });
   const [error, setError] = useState("");
   const categories = useCategories();
@@ -56,8 +58,8 @@ export default function Inventory() {
       .catch(() => {});
   }, []);
 
-  function openMovement(product) {
-    setForm({ type: "IN", quantity: "", packQty: "", reason: "", supplierId: product.supplierId || "" });
+  function openMovement(product, area = "") {
+    setForm({ type: "IN", quantity: "", packQty: "", reason: "", supplierId: product.supplierId || "", area: area === NOT_SET ? "" : area || "" });
     setError("");
     setModalProduct(product);
   }
@@ -80,6 +82,7 @@ export default function Inventory() {
         quantity: produce(form.quantity),
         packQty: modalProduct.packUnit && form.packQty !== "" ? produce(form.packQty) : null,
         supplierId: form.type === "IN" ? form.supplierId || null : null,
+        storageAreaId: form.area || null,
       });
       notify.success(`Stock updated for ${modalProduct.name}`);
       setModalProduct(null);
@@ -89,21 +92,56 @@ export default function Inventory() {
     }
   }
 
+  async function submitMove(e) {
+    e.preventDefault();
+    try {
+      await api.post("/inventory/transfer", {
+        productId: moving.product.id,
+        fromStorageAreaId: moving.from || null,
+        toStorageAreaId: moving.to || null,
+        quantity: Number(moving.quantity) || 0,
+        packQty: moving.product.packUnit ? Number(moving.packQty) || 0 : null,
+      });
+      notify.success(`Moved ${moving.product.name}`);
+      setMoving(null);
+      load();
+    } catch (err) {
+      notify.error(errorMessage(err, "Couldn't move the stock"));
+    }
+  }
+
   const isLow = (p) => Number(p.stockQty) <= Number(p.lowStockThreshold);
   const lowStock = products.filter(isLow);
   const known = new Set(areas.map((a) => a.id));
   const areaOf = (p) => (p.storageAreaId && known.has(p.storageAreaId) ? p.storageAreaId : NOT_SET);
-  const inArea = (p) => !areaFilter || areaOf(p) === areaFilter;
-  const inAreaProducts = products.filter(inArea);
-  const shown = inAreaProducts.filter((p) => (!categoryFilter || p.category === categoryFilter) && (!onlyLow || isLow(p)));
-  const countIn = (name) => inAreaProducts.filter((p) => p.category === name).length;
-  const lowIn = (name) => inAreaProducts.filter((p) => p.category === name && isLow(p)).length;
-  const notSetCount = products.filter((p) => areaOf(p) === NOT_SET).length;
+  const areaName = (id) => (id && id !== NOT_SET ? areas.find((a) => a.id === id)?.name || "?" : "Not placed");
+  // where a product's stock is: one place per storage area holding some, plus what isn't placed
+  const placesOf = (p) => {
+    if (!areas.length) return [{ area: NOT_SET, qty: Number(p.stockQty), pack: Number(p.packStock) }];
+    const locs = (p.locations || []).filter((l) => known.has(l.storageAreaId) && (Number(l.qty) > 0 || Number(l.packQty) > 0));
+    const places = locs.map((l) => ({ area: l.storageAreaId, qty: Number(l.qty), pack: Number(l.packQty) }));
+    const loose = { area: NOT_SET, qty: r2(Number(p.stockQty) - places.reduce((t, x) => t + x.qty, 0)), pack: r2(Number(p.packStock) - places.reduce((t, x) => t + x.pack, 0)) };
+    if (loose.qty > 0 || loose.pack > 0) places.push(loose);
+    // nothing in stock: shown under its main area
+    if (!places.length) places.push({ area: areaOf(p), qty: 0, pack: 0 });
+    return places;
+  };
+  const entries = products.flatMap((p) => {
+    const places = placesOf(p);
+    return places.map((place) => ({ ...p, key: `${p.id}|${place.area}`, place, others: places.filter((x) => x !== place).map((x) => areaName(x.area)) }));
+  });
+  const inArea = (e) => !areaFilter || e.place.area === areaFilter;
+  const inAreaEntries = entries.filter(inArea);
+  const shown = inAreaEntries.filter((p) => (!categoryFilter || p.category === categoryFilter) && (!onlyLow || isLow(p)));
+  const distinct = (list) => new Set(list.map((e) => e.id)).size;
+  const countIn = (name) => distinct(inAreaEntries.filter((p) => p.category === name));
+  const lowIn = (name) => distinct(inAreaEntries.filter((p) => p.category === name && isLow(p)));
+  const notSetCount = distinct(entries.filter((e) => e.place.area === NOT_SET));
 
   // storage area > category > product. Without any storage areas there is a single section.
   const sections = areas.length
     ? [...areas.map((a) => ({ key: a.id, area: a })), { key: NOT_SET, area: null }]
-        .map((sec) => ({ ...sec, list: shown.filter((p) => areaOf(p) === sec.key) }))
+        .map((sec) => ({ ...sec, list: shown.filter((e) => e.place.area === sec.key) }))
         .filter((sec) => sec.list.length)
     : [{ key: "all", area: null, list: shown }];
 
@@ -195,7 +233,7 @@ export default function Inventory() {
             ))}
             {notSetCount > 0 && (
               <button type="button" onClick={() => setAreaFilter(areaFilter === NOT_SET ? "" : NOT_SET)} aria-pressed={areaFilter === NOT_SET} className={chip(areaFilter === NOT_SET)}>
-                Not set <span className="opacity-60">{notSetCount}</span>
+                Not placed <span className="opacity-60">{notSetCount}</span>
               </button>
             )}
           </div>
@@ -250,7 +288,7 @@ export default function Inventory() {
                   )}
                   <div className="min-w-0 flex-1">
                     <h2 className="text-sm font-semibold dark:text-gray-100">
-                      {sec.area ? sec.area.name : areas.length ? "Storage not set" : "Current Stock"}
+                      {sec.area ? sec.area.name : areas.length ? "Not placed" : "Current Stock"}
                       {sec.area?.temperature && <span className="ml-2 text-xs font-normal text-gray-500 dark:text-gray-400">{sec.area.temperature}</span>}
                     </h2>
                     {(areas.length > 0 || low > 0) && (
@@ -270,27 +308,41 @@ export default function Inventory() {
                     </div>
                     <div className="divide-y divide-gray-100 dark:divide-gray-700">
                       {list.map((p) => (
-                        <div key={p.id} className="relative p-4 pl-5 flex items-center gap-3">
+                        <div key={p.key} className="relative p-4 pl-5 flex items-center gap-3">
                           <span aria-hidden="true" className={`absolute left-0 inset-y-0 w-1.5 ${productColor(p).dot}`} />
                           {organizing && (
                             <input type="checkbox" checked={picked.has(p.id)} onChange={(e) => togglePick([p.id], e.target.checked)} aria-label={`Select ${p.name}`} className="h-4 w-4 shrink-0 rounded border-gray-300 text-brand-500 focus:ring-brand-500" />
                           )}
                           <div className="min-w-0 flex-1">
                             <div className="font-medium text-sm truncate dark:text-gray-100">{p.name}</div>
+                            {p.others.length > 0 && <div className="text-[11px] text-gray-500 dark:text-gray-400 truncate">Also in {p.others.join(", ")} · {stockText(p)} in all</div>}
                             {isLow(p) && (
                               <div className="text-xs text-red-500 dark:text-red-400">
                                 Low: reorder at {Number(p.lowStockThreshold)} {p.unit.toLowerCase()}
                               </div>
                             )}
                           </div>
-                          <div className={`text-sm font-semibold shrink-0 w-24 text-right ${isLow(p) ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-gray-100"}`}>
-                            {stockText(p)}
-                            {perPack(p) && <div className="text-[11px] font-normal text-gray-400 dark:text-gray-500">{perPack(p)}</div>}
+                          <div className={`text-sm font-semibold shrink-0 w-28 sm:w-36 text-right ${isLow(p) ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-gray-100"}`}>
+                            {p.others.length ? stockText(p, p.place.qty, p.place.pack) : stockText(p)}
+                            {!p.others.length && perPack(p) && <div className="text-[11px] font-normal text-gray-400 dark:text-gray-500">{perPack(p)}</div>}
                           </div>
                           {can("inventory.adjust") && !organizing && (
-                            <button onClick={() => openMovement(p)} className="btn-soft btn-sm shrink-0 w-20 text-center">
-                              Adjust
-                            </button>
+                            <div className="flex flex-col sm:flex-row gap-1.5 shrink-0">
+                              <button onClick={() => openMovement(p, p.place.area)} className="btn-soft btn-sm w-20 text-center">
+                                Adjust
+                              </button>
+                              {areas.length > 0 && (Number(p.stockQty) > 0 || Number(p.packStock) > 0) && (
+                                <button
+                                  onClick={() => {
+                                    const from = p.place.area === NOT_SET ? "" : p.place.area;
+                                    setMoving({ product: p, from, to: areas.find((a) => a.id !== from)?.id || "", quantity: "", packQty: "" });
+                                  }}
+                                  className="btn-secondary btn-sm w-20 text-center"
+                                >
+                                  Move
+                                </button>
+                              )}
+                            </div>
                           )}
                         </div>
                       ))}
@@ -337,19 +389,20 @@ export default function Inventory() {
             <div className="min-w-0">
               <div className="font-medium truncate dark:text-gray-100">{m.product.name}</div>
               <div className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                {m.reason || TYPE_LABELS[m.type] || m.type}
+                {m.type === "TRANSFER" ? `Moved ${m.fromStorageArea?.name || "not placed"} → ${m.storageArea?.name || "not placed"}` : m.reason || TYPE_LABELS[m.type] || m.type}
+                {m.type !== "TRANSFER" && m.storageArea ? ` · ${m.storageArea.name}` : ""}
                 {m.order ? ` (${Math.abs(Number(m.quantity))} ${m.product.unit.toLowerCase()})` : ""}
                 {m.supplier ? ` · ${m.supplier.name}` : ""}
                 {m.order?.customer ? ` · ${m.order.customer.name}` : ""} · {m.createdBy?.name || "System"} ·{" "}
                 {new Date(m.createdAt).toLocaleString()}
               </div>
             </div>
-            <div className={`font-semibold shrink-0 ${Number(m.quantity) < 0 ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"}`}>
-              {Number(m.quantity) > 0 ? "+" : ""}
+            <div className={`font-semibold shrink-0 ${m.type === "TRANSFER" ? "text-gray-600 dark:text-gray-300" : Number(m.quantity) < 0 ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"}`}>
+              {m.type === "TRANSFER" ? "⇄ " : Number(m.quantity) > 0 ? "+" : ""}
               {Number(m.quantity) ? amount(m.quantity, m.product.unit) : ""}
               {m.packQty != null && Number(m.packQty) !== 0 && m.product.packUnit && (
                 <div className="text-xs font-medium">
-                  {Number(m.packQty) > 0 ? "+" : ""}
+                  {m.type === "TRANSFER" ? "" : Number(m.packQty) > 0 ? "+" : ""}
                   {amount(m.packQty, m.product.packUnit)}
                 </div>
               )}
@@ -357,6 +410,65 @@ export default function Inventory() {
           </div>
         ))}
       </div>
+
+      {moving && (() => {
+        const p = moving.product;
+        const from = placesOf(p).find((x) => x.area === (moving.from || NOT_SET)) || { qty: 0, pack: 0 };
+        return (
+          <Modal title={`Move ${p.name}`} onClose={() => setMoving(null)}>
+            <form onSubmit={submitMove} className="space-y-3">
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm text-gray-700 dark:text-gray-300">
+                  From
+                  <select value={moving.from} onChange={(e) => setMoving({ ...moving, from: e.target.value })} className="input w-full mt-1">
+                    {placesOf(p)
+                      .filter((x) => x.qty > 0 || x.pack > 0)
+                      .map((x) => (
+                        <option key={x.area} value={x.area === NOT_SET ? "" : x.area}>
+                          {areaName(x.area)}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <label className="block text-sm text-gray-700 dark:text-gray-300">
+                  To
+                  <select value={moving.to} onChange={(e) => setMoving({ ...moving, to: e.target.value })} className="input w-full mt-1">
+                    {areas
+                      .filter((a) => a.id !== moving.from)
+                      .map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                        </option>
+                      ))}
+                    {moving.from && <option value="">Not placed</option>}
+                  </select>
+                </label>
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                In {areaName(moving.from || NOT_SET)} now: {stockText(p, from.qty, from.pack)}.{" "}
+                <button type="button" onClick={() => setMoving({ ...moving, quantity: String(from.qty), packQty: String(from.pack) })} className="text-brand-600 dark:text-brand-400 underline">
+                  Move all
+                </button>
+              </p>
+              <div className="grid grid-cols-2 gap-3">
+                {p.packUnit && (
+                  <label className="block text-sm text-gray-700 dark:text-gray-300">
+                    {unitName(p.packUnit)}
+                    <input type="number" min="0" step="1" inputMode="numeric" value={moving.packQty} onChange={(e) => setMoving({ ...moving, packQty: e.target.value })} className="input w-full mt-1" />
+                  </label>
+                )}
+                <label className="block text-sm text-gray-700 dark:text-gray-300">
+                  {unitName(p.unit)}
+                  <input type="number" min="0" step="0.01" inputMode="decimal" value={moving.quantity} onChange={(e) => setMoving({ ...moving, quantity: e.target.value })} className="input w-full mt-1" />
+                </label>
+              </div>
+              <button type="submit" disabled={!(Number(moving.quantity) > 0 || Number(moving.packQty) > 0) || moving.from === moving.to} className="btn-primary w-full">
+                Move
+              </button>
+            </form>
+          </Modal>
+        );
+      })()}
 
       {modalProduct && (
         <Modal title={`Adjust Stock — ${modalProduct.name}`} onClose={() => setModalProduct(null)}>
@@ -396,6 +508,29 @@ export default function Inventory() {
                 </label>
                 <input type="number" step="1" value={form.packQty} onChange={(e) => setForm({ ...form, packQty: e.target.value })} className="input w-full" />
                 <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">In stock now: {stockText(modalProduct)}. Fill in one or both.</p>
+              </div>
+            )}
+            {areas.length > 0 && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Storage area</label>
+                <select value={form.area || ""} onChange={(e) => setForm({ ...form, area: e.target.value })} className="input w-full">
+                  <option value="">
+                    {form.type === "IN" || form.type === "PRODUCTION_IN"
+                      ? modalProduct.storageAreaId
+                        ? `Its main area (${areaName(modalProduct.storageAreaId)})`
+                        : "Not placed"
+                      : "Anywhere (what isn't placed first, then the main area)"}
+                  </option>
+                  {areas.map((a) => {
+                    const l = (modalProduct.locations || []).find((x) => x.storageAreaId === a.id);
+                    return (
+                      <option key={a.id} value={a.id}>
+                        {a.name}
+                        {l ? ` (has ${stockText(modalProduct, l.qty, l.packQty)})` : ""}
+                      </option>
+                    );
+                  })}
+                </select>
               </div>
             )}
             {form.type === "IN" && (

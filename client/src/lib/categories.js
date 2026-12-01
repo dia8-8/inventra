@@ -13,6 +13,14 @@ function publish(list) {
   listeners.forEach((fn) => fn(list));
 }
 
+// Another account signs in: the next page loads that company's list, not the old one
+export function forgetCategories() {
+  cache = null;
+  pending = null;
+  setCategoryColors([]);
+  listeners.forEach((fn) => fn([]));
+}
+
 export function reloadCategories() {
   pending = api
     .get("/categories")

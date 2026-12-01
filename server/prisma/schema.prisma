@@ -40,6 +40,7 @@ enum StockMovementType {
   ADJUSTMENT
   WASTE
   PRODUCTION // made here (+) or used to make something (-)
+  TRANSFER // moved from one storage area to another: the total doesn't change
 }
 
 enum OrderStatus {
@@ -190,7 +191,8 @@ model Product {
 
   // where it is kept (fridge, freezer ...); null = not set
   storageAreaId String?
-  storageArea   StorageArea? @relation(fields: [storageAreaId], references: [id], onDelete: SetNull)
+  storageArea   StorageArea?    @relation(fields: [storageAreaId], references: [id], onDelete: SetNull)
+  locations     StockLocation[]
 
   orderItems     OrderItem[]
   stockMovements StockMovement[]
@@ -234,6 +236,12 @@ model StockMovement {
 
   supplierId String?
   supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+
+  // the storage area the stock went into or came out of; for a TRANSFER, fromStorageArea is where it left
+  storageAreaId     String?
+  storageArea       StorageArea? @relation("MovementArea", fields: [storageAreaId], references: [id], onDelete: SetNull)
+  fromStorageAreaId String?
+  fromStorageArea   StorageArea? @relation("MovementFromArea", fields: [fromStorageAreaId], references: [id], onDelete: SetNull)
 
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
@@ -431,6 +439,7 @@ model Tenant {
   deliveryRoutes  DeliveryRoute[]
   routeStops      RouteStop[]
   routePings      RoutePing[]
+  stockLocations  StockLocation[]
   recurringOrders RecurringOrder[]
   stockMovements  StockMovement[]
   orders          Order[]
@@ -497,13 +506,16 @@ model RecurringOrder {
 
 // Where stock is kept: the level above categories in Inventory (Fridge > Beef > Ribeye).
 model StorageArea {
-  id          String    @id @default(cuid())
-  name        String
-  kind        String    @default("OTHER") // FRIDGE, FREEZER, DRY or OTHER: picks the icon and color
-  temperature String? // shown as typed, e.g. "0-4 °C"
-  sortOrder   Int       @default(0)
-  createdAt   DateTime  @default(now())
-  products    Product[]
+  id           String          @id @default(cuid())
+  name         String
+  kind         String          @default("OTHER") // FRIDGE, FREEZER, DRY or OTHER: picks the icon and color
+  temperature  String? // shown as typed, e.g. "0-4 °C"
+  sortOrder    Int             @default(0)
+  createdAt    DateTime        @default(now())
+  products     Product[]
+  locations    StockLocation[]
+  movementsIn  StockMovement[] @relation("MovementArea")
+  movementsOut StockMovement[] @relation("MovementFromArea")
 
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
@@ -595,5 +607,24 @@ model RoutePing {
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
   @@index([routeId, at])
+  @@index([tenantId])
+}
+
+// How much of a product is in one storage area. The product's stockQty / packStock stay the totals;
+// whatever isn't in an area is "not placed".
+model StockLocation {
+  id            String      @id @default(cuid())
+  productId     String
+  product       Product     @relation(fields: [productId], references: [id], onDelete: Cascade)
+  storageAreaId String
+  storageArea   StorageArea @relation(fields: [storageAreaId], references: [id], onDelete: Cascade)
+  qty           Decimal     @default(0) @db.Decimal(10, 2)
+  packQty       Decimal     @default(0) @db.Decimal(10, 2)
+  updatedAt     DateTime    @updatedAt
+
+  tenantId String
+  tenant   Tenant @relation(fields: [tenantId], references: [id])
+
+  @@unique([productId, storageAreaId])
   @@index([tenantId])
 }

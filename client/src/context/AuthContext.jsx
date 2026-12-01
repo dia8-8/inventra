@@ -1,5 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import api from "../api/client";
+import { forgetCategories } from "../lib/categories";
+import { forgetStorageAreas } from "../lib/storageAreas";
+
+// lists kept in memory for the signed-in company
+function forgetCompanyLists() {
+  forgetCategories();
+  forgetStorageAreas();
+}
 
 const AuthContext = createContext(null);
 
@@ -18,6 +26,7 @@ export function AuthProvider({ children }) {
   const [loading, setLoading] = useState(true);
 
   function clearSession() {
+    forgetCompanyLists();
     localStorage.removeItem("vc_token");
     localStorage.removeItem("vc_user");
     setUser(null);
@@ -63,6 +72,7 @@ export function AuthProvider({ children }) {
 
   async function login(email, password) {
     const { data } = await api.post("/auth/login", { email, password });
+    forgetCompanyLists();
     localStorage.setItem("vc_token", data.token);
     applySession(data);
     return data.user;
@@ -70,6 +80,7 @@ export function AuthProvider({ children }) {
 
   async function register(form) {
     const { data } = await api.post("/auth/register", form);
+    forgetCompanyLists();
     localStorage.setItem("vc_token", data.token);
     applySession(data);
     return data.user;

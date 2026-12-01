@@ -7,6 +7,7 @@ import { useNotify, errorMessage } from "../context/NotifyContext";
 import { useAuth } from "../context/AuthContext";
 import Modal from "../components/Modal";
 import QuickProductForm from "../components/QuickProductForm";
+import { useStorageAreas } from "../lib/storageAreas";
 
 const LIST_KEY = "inventra.scanList";
 const loadList = () => {
@@ -24,6 +25,7 @@ const lineId = () => `${Date.now().toString(36)}${Math.random().toString(36).sli
 export default function Scan() {
   const notify = useNotify();
   const { user, can } = useAuth();
+  const areas = useStorageAreas();
   const [creating, setCreating] = useState(null); // the unknown scan a new product is being made for
   const [quantity, setQuantity] = useState("1");
   const [suppliers, setSuppliers] = useState([]);
@@ -410,6 +412,7 @@ export default function Scan() {
         ...(action.type === "PRODUCTION" ? { direction: out ? "out" : "in" } : {}),
         reason: action.reason.trim() || null,
         supplierId: action.type === "IN" && action.supplierId ? action.supplierId : null,
+        storageAreaId: action.area || null,
         lines: lines.map((l) => ({ productId: l.productId, quantity: Number(l.quantity) || 0, packQty: l.packUnit && l.packQty != null && l.packQty !== "" ? Number(l.packQty) : null, note: l.note })),
       };
       await api.post("/inventory/movements/batch", payload);
@@ -783,6 +786,19 @@ export default function Scan() {
                 </select>
               </label>
             ) : null}
+            {areas.length > 0 && (
+              <label className="block text-sm text-gray-700 dark:text-gray-300">
+                {action.mode === "IN" ? "Put it in" : "Take it from"}
+                <select value={action.area || ""} onChange={(e) => setAction({ ...action, area: e.target.value })} className="input w-full mt-1">
+                  <option value="">{action.mode === "IN" ? "Each product's main area" : "Anywhere (what isn't placed first, then the main area)"}</option>
+                  {areas.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="block text-sm text-gray-700 dark:text-gray-300">
               Note (optional)
               <input value={action.reason} onChange={(e) => setAction({ ...action, reason: e.target.value })} maxLength={200} placeholder={action.type === "PRODUCTION" ? "e.g. Batch of sausages" : action.mode === "IN" ? "e.g. Monday delivery" : "e.g. Expired"} className="input w-full mt-1" />
