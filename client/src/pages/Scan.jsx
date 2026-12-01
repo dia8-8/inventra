@@ -5,6 +5,7 @@ import { parseGs1, gtinVariants, describeGs1 } from "../lib/gs1";
 import { scanAmounts, unitName, amount, num } from "../lib/units";
 import { useNotify, errorMessage } from "../context/NotifyContext";
 import { useAuth } from "../context/AuthContext";
+import Modal from "../components/Modal";
 
 const LIST_KEY = "inventra.scanList";
 const loadList = () => {
@@ -73,10 +74,20 @@ export default function Scan() {
   }, [lines]);
 
   useEffect(() => {
-    if (!cameraOn && status?.type !== "notfound" && !action) {
+    const hasMouse = window.matchMedia?.("(pointer: fine)").matches;
+    if (hasMouse && !cameraOn && status?.type !== "notfound" && !action) {
       inputRef.current?.focus();
     }
   }, [cameraOn, status, action]);
+
+  // the "added" message on the camera picture goes away after a moment
+  const [toast, setToast] = useState(false);
+  useEffect(() => {
+    if (status?.type !== "added") return setToast(false);
+    setToast(true);
+    const t = setTimeout(() => setToast(false), 2500);
+    return () => clearTimeout(t);
+  }, [status]);
 
   // print once the sheet has rendered
   useEffect(() => {
@@ -214,6 +225,13 @@ export default function Scan() {
       if (err.response?.status === 404) return null;
       throw err;
     }
+  }
+
+  function submitTyped(e) {
+    e?.preventDefault();
+    const code = barcodeInput.trim();
+    setBarcodeInput("");
+    if (code) handleScan(code);
   }
 
   function handleKeyDown(e) {
@@ -376,155 +394,191 @@ export default function Scan() {
     }
   }
 
+  const iconBtn = "h-10 w-10 rounded-full bg-black/55 text-white flex items-center justify-center backdrop-blur-sm active:scale-95 transition";
+  const added = status?.type === "added" ? status : null;
+
   return (
     <div className="space-y-4">
-      <div className="print:hidden space-y-4">
-        <div>
-          <h1 className="text-xl font-semibold dark:text-gray-100">Scan</h1>
-          <p className="text-sm text-gray-500 dark:text-gray-400">Scan products into a list, then add them to stock or take them out in one go</p>
+      <div className={`print:hidden space-y-4 ${lines.length ? "pb-20 lg:pb-0" : ""}`}>
+        <div className="flex items-end justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-semibold dark:text-gray-100">Scan</h1>
+            <p className="text-sm text-gray-500 dark:text-gray-400 hidden sm:block">Scan products into a list, then add them to stock or take them out in one go</p>
+          </div>
+          {lines.length > 0 && (
+            <span className="lg:hidden shrink-0 text-xs font-semibold px-2.5 py-1 rounded-full bg-brand-50 text-brand-700 dark:bg-brand-900/30 dark:text-brand-200">
+              {lines.length} in list
+            </span>
+          )}
         </div>
 
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] items-start">
-          <div className="space-y-4">
-            <div className="card p-4">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Quantity per plain scan</label>
-              <input type="number" min="0.01" step="0.01" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="input w-full" />
-              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">For barcodes without a weight. Case and scale labels use the weight printed on them.</p>
-            </div>
-
-            <div className="card p-4 space-y-3">
-              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">Hardware scanner</label>
-              <input
-                ref={inputRef}
-                autoFocus
-                value={barcodeInput}
-                onChange={(e) => setBarcodeInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder="Click here, then scan…"
-                className="w-full border-2 border-brand-200 dark:border-brand-900/50 focus:border-brand-500 rounded-lg px-3 py-3 text-base dark:bg-gray-900 dark:text-gray-100 focus:outline-none"
-              />
-              <p className="text-xs text-gray-400 dark:text-gray-500">
-                Keep this field focused — most USB/Bluetooth scanners type the code then press Enter automatically.
-              </p>
-      
-              <button
-                type="button"
-                onClick={toggleCamera}
-                disabled={cameraStarting}
-                className="btn-soft"
-              >
-                {cameraStarting ? "Requesting camera…" : cameraOn ? "Stop Camera" : "Use Camera Instead"}
-              </button>
-              {cameraError && <p className="text-xs text-red-600 dark:text-red-400">{cameraError}</p>}
-      
-              <div onClick={refocus} className="relative mt-2 rounded-lg overflow-hidden border border-gray-200 dark:border-gray-700 h-[320px] bg-gray-50 dark:bg-gray-900/60">
-                <video ref={videoRef} playsInline muted className={`w-full h-full object-cover ${cameraOn ? "" : "invisible"}`} />
-                {cameraOn && (
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] items-start">
+          {/* ------------------------------------------------ scanning */}
+          <section className="card overflow-hidden lg:sticky lg:top-20" aria-label="Scanner">
+            {/* the camera picture; the video stays in the page so the camera can start from the tap */}
+            <div
+              onClick={refocus}
+              className={`relative bg-black transition-[height] duration-300 ${cameraOn || cameraStarting ? "h-[46vh] min-h-[240px] max-h-[420px]" : "h-0"}`}
+            >
+              <video ref={videoRef} playsInline muted className={`absolute inset-0 w-full h-full object-cover ${cameraOn ? "" : "invisible"}`} />
+              {cameraStarting && <div className="absolute inset-0 flex items-center justify-center text-sm text-white/80">Starting the camera…</div>}
+              {cameraOn && (
+                <>
                   <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                     {/* aim guide: wide and short, to suit long case labels */}
                     <div
-                      className={`w-[92%] h-[55%] max-h-[200px] rounded-xl border-2 transition-colors duration-500 ${flash ? "border-green-400 bg-green-400/10" : "border-white/70"}`}
-                      style={{ boxShadow: "0 0 0 9999px rgba(0,0,0,0.25)" }}
+                      className={`w-[88%] h-[42%] max-h-[180px] rounded-xl border-2 transition-colors duration-500 ${flash ? "border-green-400 bg-green-400/10" : "border-white/80"}`}
+                      style={{ boxShadow: "0 0 0 9999px rgba(0,0,0,0.28)" }}
                     />
-                    <div className="absolute left-[6%] right-[6%] h-0.5 bg-red-500/70" />
+                    <div className="absolute left-[8%] right-[8%] h-0.5 bg-red-500/70" />
                   </div>
-                )}
-                {!cameraOn && (
-                  <div className="absolute inset-0 flex items-center justify-center text-xs text-gray-400 dark:text-gray-500 pointer-events-none px-4 text-center">
-                    {cameraStarting ? "Requesting camera access…" : "Camera preview will appear here"}
-                  </div>
-                )}
-              </div>
-              {cameraOn && (
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <span className="text-[11px] text-gray-400 dark:text-gray-500 w-full">
-                    Reader: {engine === "built-in" ? "your phone's built-in barcode reader" : "ZXing (zxing-cpp)"} · Code 128 / GS1-128, EAN, UPC, DataBar, QR, Data Matrix
-                  </span>
-                  <button type="button" onClick={refocus} className="btn-secondary btn-sm">
-                    Refocus
-                  </button>
-                  {torch.supported && (
-                    <button type="button" onClick={toggleTorch} aria-pressed={torch.on} className="btn-secondary btn-sm">
-                      {torch.on ? "Flashlight off" : "Flashlight"}
+                  <div className="absolute top-2 right-2 flex gap-2" onClick={(e) => e.stopPropagation()}>
+                    {torch.supported && (
+                      <button type="button" onClick={toggleTorch} aria-pressed={torch.on} aria-label={torch.on ? "Flashlight off" : "Flashlight on"} className={`${iconBtn} ${torch.on ? "!bg-amber-400 !text-black" : ""}`}>
+                        <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M9 2h6l-1 6h-4zM10 8h4v12a2 2 0 0 1-4 0z" />
+                        </svg>
+                      </button>
+                    )}
+                    <button type="button" onClick={toggleCamera} aria-label="Stop the camera" className={iconBtn}>
+                      <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                        <path d="M6 6l12 12M18 6L6 18" />
+                      </svg>
                     </button>
+                  </div>
+                  <div className="absolute top-3 left-3 text-[11px] text-white/80 pointer-events-none">Tap to focus</div>
+                  {added && toast && (
+                    <div className="absolute left-3 right-3 bottom-14 flex justify-center pointer-events-none" role="status">
+                      <div className="max-w-full truncate rounded-full bg-green-600/95 text-white text-sm font-medium px-4 py-2 shadow-lg">
+                        ✓ {added.product.name}
+                        {added.what && ` · ${added.what}`}
+                      </div>
+                    </div>
                   )}
                   {zoom && (
-                    <label className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
-                      Zoom
-                      <input
-                        type="range"
-                        min={zoom.min}
-                        max={zoom.max}
-                        step={zoom.step}
-                        value={zoom.value}
-                        onChange={(e) => changeZoom(Number(e.target.value))}
-                        aria-label="Camera zoom"
-                        className="w-32 accent-brand-500"
-                      />
-                    </label>
+                    <div className="absolute left-3 right-3 bottom-3 flex items-center gap-2 rounded-full bg-black/55 px-3 py-1.5 backdrop-blur-sm" onClick={(e) => e.stopPropagation()}>
+                      <span className="text-[11px] text-white/90">Zoom</span>
+                      <input type="range" min={zoom.min} max={zoom.max} step={zoom.step} value={zoom.value} onChange={(e) => changeZoom(Number(e.target.value))} aria-label="Camera zoom" className="flex-1 accent-white" />
+                    </div>
                   )}
-                </div>
+                </>
               )}
-              <p className="text-xs text-gray-400 dark:text-gray-500">
-                Long case labels: hold the phone about 20–30 cm away with the bars level, use Zoom to fill the window, and tap the picture to refocus. A sharp image matters more than getting close.
-              </p>
             </div>
-          </div>
 
-          <div className="space-y-3">
-            {status?.type === "added" && (
-              <div className="bg-green-50 dark:bg-green-900/20 border border-green-100 dark:border-green-900/40 rounded-2xl p-3 text-sm text-green-700 dark:text-green-300">
-                Added to the list: <span className="font-semibold">{status.product.name}</span>
-                {status.what && ` · ${status.what}`}
-                {status.missing && <span className="block text-xs text-amber-700 dark:text-amber-300">Fill in the missing amount on its line.</span>}
-              </div>
-            )}
-            {status?.type === "duplicate" && <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-900/40 rounded-2xl p-3 text-sm text-amber-700 dark:text-amber-300">{status.message}</div>}
-            {status?.type === "notfound" && (
-              <div className="bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-900/40 rounded-2xl p-4 space-y-2">
-                <div className="text-sm text-amber-700 dark:text-amber-300">
-                  No product matches <span className="font-mono">{status.code}</span>.
-                </div>
-                {status.gs1 && <div className="text-xs text-amber-700/80 dark:text-amber-300/80">{describeGs1(status.gs1)}</div>}
-                <div className="flex gap-2">
-                  <select value={linkProductId} onChange={(e) => setLinkProductId(e.target.value)} className="input flex-1 px-2 min-w-0" aria-label="Product to link this barcode to">
-                    <option value="">Link it to a product…</option>
-                    {products.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button type="button" onClick={linkAndAdd} disabled={!linkProductId || processing} className="btn-primary shrink-0">
-                    Link &amp; add to list
+            <div className="p-3 sm:p-4 space-y-3">
+              {!cameraOn && (
+                <button type="button" onClick={toggleCamera} disabled={cameraStarting} className="btn-primary w-full !py-3 text-base">
+                  <svg viewBox="0 0 24 24" className="h-5 w-5 mr-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M7 12h10" />
+                  </svg>
+                  {cameraStarting ? "Starting the camera…" : "Scan with camera"}
+                </button>
+              )}
+              {cameraError && <p className="text-xs text-red-600 dark:text-red-400">{cameraError}</p>}
+
+              <form onSubmit={submitTyped} className="flex gap-2">
+                <input
+                  ref={inputRef}
+                  value={barcodeInput}
+                  onChange={(e) => setBarcodeInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  inputMode="numeric"
+                  enterKeyHint="done"
+                  autoComplete="off"
+                  aria-label="Barcode"
+                  placeholder="Type a code, or use a scanner"
+                  className="input flex-1 min-w-0"
+                />
+                <button type="submit" disabled={!barcodeInput.trim() || processing} className="btn-secondary shrink-0">
+                  Add
+                </button>
+              </form>
+
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-gray-600 dark:text-gray-300">Each plain scan counts as</span>
+                <div className="flex items-center gap-1">
+                  <button type="button" onClick={() => setQuantity((q) => String(Math.max(1, (Number(q) || 1) - 1)))} aria-label="Less per scan" className="btn-secondary btn-sm !px-2.5">
+                    −
+                  </button>
+                  <input type="number" min="0.01" step="0.01" value={quantity} onChange={(e) => setQuantity(e.target.value)} aria-label="Quantity per plain scan" className="input !py-1 w-16 text-center" />
+                  <button type="button" onClick={() => setQuantity((q) => String((Number(q) || 0) + 1))} aria-label="More per scan" className="btn-secondary btn-sm !px-2.5">
+                    +
                   </button>
                 </div>
-                <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80">The code is saved on the product, so next time it is recognized. For scale labels, set the label layout on the product instead.</p>
+              </div>
+
+              <details className="text-xs text-gray-500 dark:text-gray-400">
+                <summary className="cursor-pointer select-none">Tips for long case labels</summary>
+                <p className="mt-1">
+                  Hold the phone 20–30 cm away with the bars level, use Zoom to fill the box, and tap the picture to focus. A sharp picture matters more than being close. Case and scale labels use the weight printed on them.
+                  {engine && ` Reader: ${engine === "built-in" ? "your phone's built-in barcode reader" : "ZXing"}.`}
+                </p>
+              </details>
+            </div>
+          </section>
+
+          {/* ------------------------------------------------ the list */}
+          <div className="space-y-3">
+            {added && !cameraOn && (
+              <div className="rounded-xl bg-green-50 dark:bg-green-900/20 px-3 py-2 text-sm text-green-700 dark:text-green-300" role="status">
+                ✓ <span className="font-semibold">{added.product.name}</span>
+                {added.what && ` · ${added.what}`}
+                {added.missing && <span className="block text-xs text-amber-700 dark:text-amber-300">Fill in the missing amount on its line.</span>}
               </div>
             )}
-            {status?.type === "error" && <div className="bg-red-50 dark:bg-red-900/20 border border-red-100 dark:border-red-900/40 rounded-2xl p-3 text-sm text-red-700 dark:text-red-300">{status.message}</div>}
+            {added?.missing && cameraOn && <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{added.product.name}: fill in the missing amount on its line.</div>}
+            {status?.type === "duplicate" && <div className="rounded-xl bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-700 dark:text-amber-300">{status.message}</div>}
+            {status?.type === "error" && <div className="rounded-xl bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">{status.message}</div>}
+            {status?.type === "notfound" && (
+              <div className="rounded-2xl bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-900/40 p-3 space-y-2">
+                <div className="text-sm text-amber-800 dark:text-amber-200">
+                  Unknown code <span className="font-mono break-all">{status.code}</span>
+                </div>
+                {status.gs1 && <div className="text-xs text-amber-700/80 dark:text-amber-300/80">{describeGs1(status.gs1)}</div>}
+                <select value={linkProductId} onChange={(e) => setLinkProductId(e.target.value)} className="input w-full" aria-label="Product to link this barcode to">
+                  <option value="">Which product is it?</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+                <div className="flex gap-2">
+                  <button type="button" onClick={linkAndAdd} disabled={!linkProductId || processing} className="btn-primary flex-1">
+                    Link &amp; add to list
+                  </button>
+                  <button type="button" onClick={() => setStatus(null)} className="btn-ghost">
+                    Skip
+                  </button>
+                </div>
+                <p className="text-[11px] text-amber-700/80 dark:text-amber-300/80">The code is saved on the product so it's recognized next time. For scale labels, set the label layout on the product instead.</p>
+              </div>
+            )}
 
             {lastApplied && !lines.length && (
-              <div className="card p-4 flex items-center justify-between gap-3 flex-wrap">
-                <div className="text-sm dark:text-gray-200">
-                  <span className="font-semibold">{lastApplied.mode === "OUT" ? "Removed from stock" : "Added to stock"}:</span> {lastApplied.lines.length} line{lastApplied.lines.length === 1 ? "" : "s"} at{" "}
-                  {new Date(lastApplied.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+              <div className="card p-3 flex items-center justify-between gap-3">
+                <div className="text-sm dark:text-gray-200 min-w-0">
+                  <span className="font-semibold">{lastApplied.mode === "OUT" ? "Removed from stock" : "Added to stock"}</span>
+                  <span className="text-gray-500 dark:text-gray-400">
+                    {" "}
+                    · {lastApplied.lines.length} line{lastApplied.lines.length === 1 ? "" : "s"} · {new Date(lastApplied.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}
+                  </span>
                 </div>
-                <button type="button" onClick={() => setPrinting(lastApplied)} className="btn-secondary btn-sm">
-                  Print this list
+                <button type="button" onClick={() => setPrinting(lastApplied)} className="btn-secondary btn-sm shrink-0">
+                  Print
                 </button>
               </div>
             )}
 
             <section className="card overflow-hidden" aria-label="Scanned list">
-              <div className="px-4 py-3 flex items-center justify-between gap-2 flex-wrap bg-gray-50 dark:bg-gray-900/60 border-b border-gray-100 dark:border-gray-700">
+              <div className="px-3 sm:px-4 py-2.5 flex items-center justify-between gap-2 bg-gray-50 dark:bg-gray-900/60 border-b border-gray-100 dark:border-gray-700">
                 <h2 className="text-sm font-semibold dark:text-gray-100">
                   Scanned list <span className="font-normal text-gray-500 dark:text-gray-400">({lines.length})</span>
                 </h2>
                 {lines.length > 0 && (
-                  <div className="flex gap-2">
-                    <button type="button" onClick={() => setPrinting({ lines, mode: null, at: new Date().toISOString() })} className="btn-secondary btn-sm">
-                      Print list
+                  <div className="flex gap-1">
+                    <button type="button" onClick={() => setPrinting({ lines, mode: null, at: new Date().toISOString() })} className="btn-ghost btn-sm">
+                      Print
                     </button>
                     <button type="button" onClick={clearList} className="btn-ghost btn-sm text-gray-500">
                       Clear
@@ -533,41 +587,51 @@ export default function Scan() {
                 )}
               </div>
               {lines.length === 0 ? (
-                <p className="p-6 text-center text-sm text-gray-500 dark:text-gray-400">Nothing scanned yet. Scan with the scanner or the camera; each product appears here.</p>
+                <p className="p-6 text-center text-sm text-gray-500 dark:text-gray-400">Nothing scanned yet. Each product you scan shows up here.</p>
               ) : (
                 <ul className="divide-y divide-gray-100 dark:divide-gray-700">
                   {lines.map((l) => {
                     const missing = !(Number(l.quantity) > 0) && !(Number(l.packQty) > 0);
                     return (
-                      <li key={l.id} className={`p-3 sm:px-4 ${missing ? "bg-amber-50/60 dark:bg-amber-900/10" : ""}`}>
-                        <div className="flex items-start gap-3">
+                      <li key={l.id} className={`px-3 sm:px-4 py-2.5 ${missing ? "bg-amber-50/70 dark:bg-amber-900/10" : ""}`}>
+                        <div className="flex items-start gap-2">
                           <div className="min-w-0 flex-1">
-                            <div className="text-sm font-medium dark:text-gray-100">
+                            <div className="text-sm font-medium leading-snug dark:text-gray-100">
                               {l.name}
-                              {l.scans > 1 && <span className="ml-1.5 text-xs font-normal text-gray-500 dark:text-gray-400">× {l.scans} scans</span>}
+                              {l.scans > 1 && <span className="ml-1 text-xs font-normal text-gray-500 dark:text-gray-400">× {l.scans}</span>}
                             </div>
                             <div className="text-[11px] text-gray-500 dark:text-gray-400 truncate">{l.note || `barcode ${l.code}`}</div>
                           </div>
-                          <button type="button" onClick={() => removeLine(l.id)} aria-label={`Remove ${l.name} from the list`} className="btn-ghost !p-1.5 text-gray-400 hover:text-red-500 shrink-0">
+                          <button type="button" onClick={() => removeLine(l.id)} aria-label={`Remove ${l.name} from the list`} className="h-8 w-8 -mr-1 shrink-0 rounded-full flex items-center justify-center text-gray-400 hover:text-red-500 hover:bg-gray-100 dark:hover:bg-gray-700">
                             ✕
                           </button>
                         </div>
-                        <div className="mt-2 flex flex-wrap gap-2">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
                           {l.packUnit && (
                             <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
-                              <input type="number" min="0" step="1" value={l.packQty ?? ""} onChange={(e) => updateLine(l.id, { packQty: e.target.value === "" ? null : Number(e.target.value) })} className="input !py-1 w-20" aria-label={`${unitName(l.packUnit)} of ${l.name}`} />
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="1"
+                                value={l.packQty ?? ""}
+                                onChange={(e) => updateLine(l.id, { packQty: e.target.value === "" ? null : Number(e.target.value) })}
+                                className="input !py-1 !px-2 w-16 text-right"
+                                aria-label={`${unitName(l.packUnit)} of ${l.name}`}
+                              />
                               {unitName(l.packUnit)}
                             </label>
                           )}
                           <label className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-gray-300">
                             <input
                               type="number"
+                              inputMode="decimal"
                               min="0"
                               step="0.01"
                               value={l.quantity ?? ""}
                               placeholder={l.quantity == null ? "?" : ""}
                               onChange={(e) => updateLine(l.id, { quantity: e.target.value === "" ? null : Number(e.target.value) })}
-                              className={`input !py-1 w-24 ${l.quantity == null ? "border-amber-400" : ""}`}
+                              className={`input !py-1 !px-2 w-20 text-right ${l.quantity == null ? "!border-amber-400" : ""}`}
                               aria-label={`${unitName(l.unit)} of ${l.name}`}
                             />
                             {unitName(l.unit)}
@@ -579,19 +643,21 @@ export default function Scan() {
                 </ul>
               )}
               {lines.length > 0 && (
-                <div className="px-4 py-3 border-t border-gray-100 dark:border-gray-700 space-y-1 text-xs text-gray-600 dark:text-gray-300">
+                <div className="px-3 sm:px-4 py-2.5 border-t border-gray-100 dark:border-gray-700 space-y-1 text-xs text-gray-600 dark:text-gray-300 bg-gray-50/60 dark:bg-gray-900/30">
+                  <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 dark:text-gray-500">Totals</div>
                   {totals.map((t) => (
                     <div key={t.productId} className="flex justify-between gap-3">
-                      <span>{t.name}</span>
-                      <span className="font-semibold tabular-nums">{t.text}</span>
+                      <span className="truncate">{t.name}</span>
+                      <span className="font-semibold tabular-nums shrink-0">{t.text}</span>
                     </div>
                   ))}
                 </div>
               )}
             </section>
 
-            {lines.length > 0 && !action && (
-              <div className="grid grid-cols-2 gap-2">
+            {/* on computers the buttons sit under the list */}
+            {lines.length > 0 && (
+              <div className="hidden lg:grid grid-cols-2 gap-2">
                 <button type="button" onClick={() => setAction({ mode: "IN", type: "IN", supplierId: "", reason: "" })} className="btn-primary">
                   Add to stock
                 </button>
@@ -600,49 +666,71 @@ export default function Scan() {
                 </button>
               </div>
             )}
-
-            {action && (
-              <div className="card p-4 space-y-3">
-                <h2 className="text-sm font-semibold dark:text-gray-100">{action.mode === "IN" ? "Add the list to stock" : "Remove the list from stock"}</h2>
-                {action.mode === "IN" ? (
-                  <label className="block text-sm text-gray-700 dark:text-gray-300">
-                    Supplier (optional)
-                    <select value={action.supplierId} onChange={(e) => setAction({ ...action, supplierId: e.target.value })} className="input w-full mt-1">
-                      <option value="">None</option>
-                      {suppliers.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : (
-                  <label className="block text-sm text-gray-700 dark:text-gray-300">
-                    Why
-                    <select value={action.type} onChange={(e) => setAction({ ...action, type: e.target.value })} className="input w-full mt-1">
-                      <option value="ADJUSTMENT">Correction (count, returned, used …)</option>
-                      <option value="WASTE">Waste / damaged</option>
-                    </select>
-                  </label>
-                )}
-                <label className="block text-sm text-gray-700 dark:text-gray-300">
-                  Note (optional)
-                  <input value={action.reason} onChange={(e) => setAction({ ...action, reason: e.target.value })} maxLength={200} placeholder={action.mode === "IN" ? "e.g. Monday delivery" : "e.g. Expired"} className="input w-full mt-1" />
-                </label>
-                {incomplete.length > 0 && <p className="text-xs text-red-600 dark:text-red-400">{incomplete.length} line{incomplete.length === 1 ? " has" : "s have"} no amount. Fill it in or remove {incomplete.length === 1 ? "it" : "them"}.</p>}
-                <div className="flex justify-end gap-2">
-                  <button type="button" onClick={() => setAction(null)} className="btn-ghost">
-                    Cancel
-                  </button>
-                  <button type="button" onClick={apply} disabled={applying || incomplete.length > 0} className={action.mode === "IN" ? "btn-primary" : "btn-danger"}>
-                    {applying ? "Saving…" : action.mode === "IN" ? `Add ${lines.length} line${lines.length === 1 ? "" : "s"}` : `Remove ${lines.length} line${lines.length === 1 ? "" : "s"}`}
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       </div>
+
+      {/* on phones they stay at the bottom of the screen, above the menu */}
+      {lines.length > 0 && !action && (
+        <div className="lg:hidden fixed inset-x-0 bottom-16 z-30 px-3 pb-[env(safe-area-inset-bottom)] print:hidden">
+          <div className="card shadow-lg p-2 grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => setAction({ mode: "IN", type: "IN", supplierId: "", reason: "" })} className="btn-primary !py-2.5">
+              Add {lines.length} to stock
+            </button>
+            <button type="button" onClick={() => setAction({ mode: "OUT", type: "ADJUSTMENT", supplierId: "", reason: "" })} className="btn-secondary !py-2.5">
+              Remove
+            </button>
+          </div>
+        </div>
+      )}
+
+      {action && (
+        <Modal title={action.mode === "IN" ? "Add the list to stock" : "Remove the list from stock"} onClose={() => !applying && setAction(null)}>
+          <div className="space-y-3">
+            <div className="rounded-lg bg-gray-50 dark:bg-gray-900/50 p-2.5 text-xs text-gray-600 dark:text-gray-300 space-y-0.5 max-h-32 overflow-auto">
+              {totals.map((t) => (
+                <div key={t.productId} className="flex justify-between gap-3">
+                  <span className="truncate">{t.name}</span>
+                  <span className="font-semibold tabular-nums shrink-0">{t.text}</span>
+                </div>
+              ))}
+            </div>
+            {action.mode === "IN" ? (
+              <label className="block text-sm text-gray-700 dark:text-gray-300">
+                Supplier (optional)
+                <select value={action.supplierId} onChange={(e) => setAction({ ...action, supplierId: e.target.value })} className="input w-full mt-1">
+                  <option value="">None</option>
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : (
+              <label className="block text-sm text-gray-700 dark:text-gray-300">
+                Why
+                <select value={action.type} onChange={(e) => setAction({ ...action, type: e.target.value })} className="input w-full mt-1">
+                  <option value="ADJUSTMENT">Correction (count, returned, used …)</option>
+                  <option value="WASTE">Waste / damaged</option>
+                </select>
+              </label>
+            )}
+            <label className="block text-sm text-gray-700 dark:text-gray-300">
+              Note (optional)
+              <input value={action.reason} onChange={(e) => setAction({ ...action, reason: e.target.value })} maxLength={200} placeholder={action.mode === "IN" ? "e.g. Monday delivery" : "e.g. Expired"} className="input w-full mt-1" />
+            </label>
+            {incomplete.length > 0 && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                {incomplete.length} line{incomplete.length === 1 ? " has" : "s have"} no amount. Fill it in or remove {incomplete.length === 1 ? "it" : "them"}.
+              </p>
+            )}
+            <button type="button" onClick={apply} disabled={applying || incomplete.length > 0} className={`w-full !py-2.5 ${action.mode === "IN" ? "btn-primary" : "btn-danger"}`}>
+              {applying ? "Saving…" : action.mode === "IN" ? `Add ${lines.length} line${lines.length === 1 ? "" : "s"} to stock` : `Remove ${lines.length} line${lines.length === 1 ? "" : "s"} from stock`}
+            </button>
+          </div>
+        </Modal>
+      )}
 
       {printing && <PrintSheet sheet={printing} companyName={companyName} userName={user?.name} />}
     </div>

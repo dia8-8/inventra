@@ -101,10 +101,10 @@ const productSchema = z.object({
   scaleLabel: z
     .object({
       prefix: z.string().trim().max(5).regex(/^\d*$/, "The prefix is digits only").default(""),
-      itemCode: z.string().trim().min(1, "Enter the item code printed in the label").max(13).regex(/^\d+$/, "The item code is digits only"),
-      itemStart: z.coerce.number().int().min(0).max(30),
-      itemLength: z.coerce.number().int().min(1).max(13),
-      weightStart: z.coerce.number().int().min(0).max(30),
+      itemCode: z.string().trim().min(1, "Enter the item code printed in the label").max(30, "The item code can be up to 30 digits").regex(/^\d+$/, "The item code is digits only"),
+      itemStart: z.coerce.number().int().min(0).max(60),
+      itemLength: z.coerce.number().int().min(1).max(30),
+      weightStart: z.coerce.number().int().min(0).max(60),
       weightLength: z.coerce.number().int().min(1).max(8),
       decimals: z.coerce.number().int().min(0).max(4),
       unit: z.enum(["kg", "lb"]).default("kg"),

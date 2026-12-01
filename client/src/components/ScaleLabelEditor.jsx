@@ -19,7 +19,7 @@ export default function ScaleLabelEditor({ value, onChange, barcode }) {
   const num = (key, props = {}) => (
     <label className="block text-xs text-gray-600 dark:text-gray-400">
       {props.label}
-      <input type="number" min={props.min ?? 0} max={props.max ?? 30} value={f[key]} onChange={(e) => set({ [key]: e.target.value === "" ? "" : Number(e.target.value) })} className="input w-full mt-1" />
+      <input type="number" min={props.min ?? 0} max={props.max ?? 60} value={f[key]} onChange={(e) => set({ [key]: e.target.value === "" ? "" : Number(e.target.value) })} className="input w-full mt-1" />
     </label>
   );
 
@@ -29,7 +29,7 @@ export default function ScaleLabelEditor({ value, onChange, barcode }) {
         <input
           type="checkbox"
           checked={on}
-          onChange={(e) => onChange(e.target.checked ? { ...DEFAULT_LAYOUT, itemCode: /^\d{4,6}$/.test(barcode || "") ? barcode : "" } : null)}
+          onChange={(e) => onChange(e.target.checked ? { ...DEFAULT_LAYOUT, itemCode: /^\d{4,14}$/.test(barcode || "") ? barcode : "" } : null)}
           className="mt-0.5 h-4 w-4 rounded border-gray-300 dark:border-gray-600 text-brand-500 focus:ring-brand-500"
         />
         <span>
@@ -47,7 +47,7 @@ export default function ScaleLabelEditor({ value, onChange, barcode }) {
             </label>
             <label className="block text-xs text-gray-600 dark:text-gray-400">
               Item code in the label
-              <input value={f.itemCode} maxLength={13} onChange={(e) => set({ itemCode: e.target.value.replace(/\D/g, "") })} placeholder="12345" className="input w-full mt-1 font-mono" />
+              <input value={f.itemCode} maxLength={30} onChange={(e) => set({ itemCode: e.target.value.replace(/\D/g, "") })} placeholder="12345" className="input w-full mt-1 font-mono" />
             </label>
             <label className="block text-xs text-gray-600 dark:text-gray-400">
               Weight in
@@ -57,7 +57,7 @@ export default function ScaleLabelEditor({ value, onChange, barcode }) {
               </select>
             </label>
             {num("itemStart", { label: "Item code starts at" })}
-            {num("itemLength", { label: "Item code length", min: 1, max: 13 })}
+            {num("itemLength", { label: "Item code length", min: 1, max: 30 })}
             {num("decimals", { label: "Decimals in weight", max: 4 })}
             {num("weightStart", { label: "Weight starts at" })}
             {num("weightLength", { label: "Weight length", min: 1, max: 8 })}
