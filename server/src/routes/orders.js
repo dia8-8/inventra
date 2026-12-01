@@ -98,6 +98,7 @@ const createSchema = z.object({
         productId: z.string().min(1),
         quantity: z.coerce.number().positive(),
         unitPrice: z.coerce.number().nonnegative().optional(),
+        packQty: z.coerce.number().nonnegative().optional().nullable(),
       })
     )
     .min(1),
@@ -176,23 +177,35 @@ router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
     }
     availability.set(item.productId, avail - item.quantity);
   }
+  // and the second unit (boxes ...), the same way
+  const packs = new Map(products.map((p) => [p.id, Number(p.packStock)]));
+  for (const oldItem of order.items) if (oldItem.packQty) packs.set(oldItem.productId, (packs.get(oldItem.productId) || 0) + Number(oldItem.packQty));
+  for (const item of items) {
+    if (!item.packQty) continue;
+    const product = productMap.get(item.productId);
+    if (!product.packUnit) return res.status(400).json({ error: `${product.name} has no second unit` });
+    const avail = packs.get(item.productId) || 0;
+    if (avail < item.packQty) return res.status(400).json({ error: `Insufficient stock for ${product.name} (have ${avail} ${product.packUnit.toLowerCase()}, need ${item.packQty})` });
+    packs.set(item.productId, avail - item.packQty);
+  }
 
   const lineItems = items.map((item) => {
     const product = productMap.get(item.productId);
     const unitPrice = item.unitPrice !== undefined ? item.unitPrice : Number(product.sellingPrice);
     const lineTotal = unitPrice * item.quantity;
-    return { productId: item.productId, quantity: item.quantity, unitPrice, lineTotal };
+    return { productId: item.productId, quantity: item.quantity, packQty: item.packQty || null, unitPrice, lineTotal };
   });
   const { subtotal, total, taxes: orderTaxes, taxTotal } = await priceOrder({ lineItems, productMap, discount, deliveryFee });
 
   const updated = await prisma.$transaction(async (tx) => {
     for (const oldItem of order.items) {
-      await tx.product.update({ where: { id: oldItem.productId }, data: { stockQty: { increment: Number(oldItem.quantity) } } });
+      await tx.product.update({ where: { id: oldItem.productId }, data: { stockQty: { increment: Number(oldItem.quantity) }, ...(Number(oldItem.packQty) ? { packStock: { increment: Number(oldItem.packQty) } } : {}) } });
       await tx.stockMovement.create({
         data: {
           productId: oldItem.productId,
           type: "ADJUSTMENT",
           quantity: Number(oldItem.quantity),
+          packQty: oldItem.packQty ? Number(oldItem.packQty) : null,
           reason: `Order ${order.orderNumber} edited (restock)`,
           orderId: order.id,
           createdById: req.user.id,
@@ -222,12 +235,13 @@ router.patch("/:id", requirePermission("orders.edit"), async (req, res) => {
     });
 
     for (const li of lineItems) {
-      await tx.product.update({ where: { id: li.productId }, data: { stockQty: { decrement: li.quantity } } });
+      await tx.product.update({ where: { id: li.productId }, data: { stockQty: { decrement: li.quantity }, ...(li.packQty ? { packStock: { decrement: li.packQty } } : {}) } });
       await tx.stockMovement.create({
         data: {
           productId: li.productId,
           type: "OUT",
           quantity: -li.quantity,
+          packQty: li.packQty ? -li.packQty : null,
           reason: `Order ${order.orderNumber} edited`,
           orderId: order.id,
           createdById: req.user.id,
@@ -306,12 +320,13 @@ router.patch("/:id/status", requirePermission("orders.status"), async (req, res)
   const updated = await prisma.$transaction(async (tx) => {
     if (status === "CANCELLED" && order.status !== "CANCELLED") {
       for (const item of order.items) {
-        await tx.product.update({ where: { id: item.productId }, data: { stockQty: { increment: Number(item.quantity) } } });
+        await tx.product.update({ where: { id: item.productId }, data: { stockQty: { increment: Number(item.quantity) }, ...(Number(item.packQty) ? { packStock: { increment: Number(item.packQty) } } : {}) } });
         await tx.stockMovement.create({
           data: {
             productId: item.productId,
             type: "IN",
             quantity: Number(item.quantity),
+            packQty: item.packQty ? Number(item.packQty) : null,
             reason: `Order ${order.orderNumber} cancelled`,
             orderId: order.id,
             createdById: req.user.id,
@@ -341,12 +356,13 @@ router.delete("/:id", requirePermission("orders.delete"), async (req, res) => {
   await prisma.$transaction(async (tx) => {
     if (holdsStock) {
       for (const item of order.items) {
-        await tx.product.update({ where: { id: item.productId }, data: { stockQty: { increment: Number(item.quantity) } } });
+        await tx.product.update({ where: { id: item.productId }, data: { stockQty: { increment: Number(item.quantity) }, ...(Number(item.packQty) ? { packStock: { increment: Number(item.packQty) } } : {}) } });
         await tx.stockMovement.create({
           data: {
             productId: item.productId,
             type: "ADJUSTMENT",
             quantity: Number(item.quantity),
+            packQty: item.packQty ? Number(item.packQty) : null,
             reason: `Order ${order.orderNumber} deleted (restock)`,
             createdById: req.user.id,
           },

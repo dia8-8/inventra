@@ -1,4 +1,5 @@
 import { formatRate } from "../lib/tax";
+import { unitName } from "../lib/units";
 import { BLOCKS, COLUMNS, FONTS, SPACINGS, TEXT_SIZES, normalizeLayout, toRows } from "../lib/invoiceLayout";
 
 const STATUS_LABELS = {
@@ -49,7 +50,8 @@ export default function InvoiceDocument({ layout: rawLayout, settings, order, se
       case "unit":
         return <span className="lowercase">{it.product?.unit || ""}</span>;
       case "qty":
-        return it.quantity;
+        // e.g. "48.5 (2 boxes)" when the line also counts the second unit
+        return it.packQty != null && Number(it.packQty) && it.product?.packUnit ? `${Number(it.quantity)} (${Number(it.packQty)} ${unitName(it.product.packUnit, Number(it.packQty))})` : it.quantity;
       case "unitPrice":
         return money(it.unitPrice);
       case "total":

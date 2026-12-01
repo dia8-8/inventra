@@ -9,6 +9,8 @@ import CategoryManager from "../components/CategoryManager";
 import { useStorageAreas, reloadStorageAreas } from "../lib/storageAreas";
 import { barcodeType } from "../lib/barcodeType";
 import Modal from "../components/Modal";
+import ScaleLabelEditor from "../components/ScaleLabelEditor";
+import { stockText, perPack, unitName } from "../lib/units";
 
 const UNITS = ["KG", "BOX", "PIECE", "BAG", "CARTON"];
 
@@ -16,7 +18,7 @@ function money(n) {
   return new Intl.NumberFormat("en-CA", { style: "currency", currency: "CAD" }).format(n || 0);
 }
 
-const emptyForm = { name: "", category: "", unit: "KG", costPrice: "", sellingPrice: "", stockQty: "", lowStockThreshold: "10", supplierId: "", barcode: "", barcodes: [], color: "", taxable: true, storageAreaId: "" };
+const emptyForm = { name: "", category: "", unit: "KG", costPrice: "", sellingPrice: "", stockQty: "", lowStockThreshold: "10", supplierId: "", barcode: "", barcodes: [], color: "", taxable: true, storageAreaId: "", packUnit: "", packStock: "", scaleLabel: null };
 const PAGE_SIZE = 12;
 
 export default function Products() {
@@ -83,6 +85,9 @@ export default function Products() {
       costPrice: p.costPrice,
       sellingPrice: p.sellingPrice,
       stockQty: p.stockQty,
+      packUnit: p.packUnit || "",
+      packStock: p.packStock,
+      scaleLabel: p.scaleLabel || null,
       lowStockThreshold: p.lowStockThreshold,
       supplierId: p.supplierId || "",
       barcode: p.barcode || "",
@@ -99,8 +104,15 @@ export default function Products() {
   async function handleSubmit(e) {
     e.preventDefault();
     try {
+      const { stockQty, packStock, ...rest } = form;
       const payload = {
-        ...form,
+        ...rest,
+        // stock is only set here for a new product; after that it changes through Inventory
+        ...(editing?.id ? {} : { stockQty, packStock: form.packUnit ? packStock || 0 : 0 }),
+        packUnit: form.packUnit || null,
+        scaleLabel: form.scaleLabel
+          ? Object.fromEntries(Object.entries(form.scaleLabel).map(([k, v]) => [k, ["prefix", "itemCode", "unit"].includes(k) ? String(v ?? "") : Number(v) || 0]))
+          : null,
         supplierId: form.supplierId || null,
         storageAreaId: form.storageAreaId || null,
         color: form.color || null,
@@ -226,11 +238,10 @@ export default function Products() {
                   <div className="text-xs text-gray-400 dark:text-gray-500">Price</div>
                   <div className="text-sm font-medium dark:text-gray-100">{money(p.sellingPrice)}</div>
                 </div>
-                <div className="text-right w-20 sm:w-28 shrink-0">
+                <div className="text-right w-24 sm:w-36 shrink-0">
                   <div className="text-xs text-gray-400 dark:text-gray-500">Stock</div>
-                  <div className={`text-sm ${low ? "text-red-600 dark:text-red-400 font-medium" : "dark:text-gray-200"}`}>
-                    {p.stockQty} {p.unit.toLowerCase()}
-                  </div>
+                  <div className={`text-sm ${low ? "text-red-600 dark:text-red-400 font-medium" : "dark:text-gray-200"}`}>{stockText(p)}</div>
+                  {perPack(p) && <div className="text-[11px] text-gray-400 dark:text-gray-500">{perPack(p)}</div>}
                 </div>
                 <div className="flex gap-2 shrink-0">
                   {can("products.edit") && (
@@ -354,6 +365,36 @@ export default function Products() {
               />
               <Field label="Low stock alert at" type="number" value={form.lowStockThreshold} onChange={(v) => setForm({ ...form, lowStockThreshold: v })} />
             </div>
+            <div className="rounded-lg border border-gray-200 dark:border-gray-700 p-3 space-y-2">
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Also count in</label>
+                  <select value={form.packUnit} onChange={(e) => setForm({ ...form, packUnit: e.target.value })} className="input w-full">
+                    <option value="">Nothing else</option>
+                    {UNITS.filter((u) => u !== form.unit).map((u) => (
+                      <option key={u} value={u}>
+                        {unitName(u)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                {form.packUnit && (
+                  <Field
+                    label={editing?.id ? `${unitName(form.packUnit)} in stock` : `Starting ${unitName(form.packUnit)}`}
+                    type="number"
+                    value={form.packStock}
+                    onChange={(v) => setForm({ ...form, packStock: v })}
+                    disabled={!!editing?.id}
+                  />
+                )}
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400">
+                {form.packUnit
+                  ? `Stock is kept in both: e.g. "12 ${unitName(form.packUnit)} · 289.4 ${unitName(form.unit)}". Scanning, stock changes and orders can record both.`
+                  : "For example boxes for a product sold by the kg, to know how many boxes and how many kg you have."}
+              </p>
+            </div>
+            <ScaleLabelEditor value={form.scaleLabel} onChange={(v) => setForm((prev) => ({ ...prev, scaleLabel: v }))} barcode={form.barcode} />
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Label color</label>
               <div className="flex flex-wrap items-center gap-2">

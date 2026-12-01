@@ -7,6 +7,7 @@ import { useAuth } from "../context/AuthContext";
 import { useNotify, errorMessage } from "../context/NotifyContext";
 import { computeOrderTaxes, formatRate, round2 } from "../lib/tax";
 import { formatDay, formatTime } from "../lib/days";
+import { unitName, amount } from "../lib/units";
 import { groupByCategory } from "../lib/categoryColor";
 import { useCategories } from "../lib/categories";
 
@@ -442,7 +443,7 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
   const [customerPrices, setCustomerPrices] = useState(new Map());
   const [lines, setLines] = useState(
     order?.items?.length
-      ? order.items.map((it) => ({ productId: it.productId, quantity: String(it.quantity), unitPrice: String(it.unitPrice) }))
+      ? order.items.map((it) => ({ productId: it.productId, quantity: String(it.quantity), unitPrice: String(it.unitPrice), packQty: it.packQty != null ? String(Number(it.packQty)) : "" }))
       : [{ productId: "", quantity: "", unitPrice: "" }]
   );
   const [discount, setDiscount] = useState(order ? String(order.discount) : "0");
@@ -535,6 +536,7 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
         productId: l.productId,
         quantity: Number(l.quantity),
         unitPrice: l.unitPrice !== "" ? Number(l.unitPrice) : priceFor(l.productId),
+        ...(productMap.get(l.productId)?.packUnit && l.packQty ? { packQty: Number(l.packQty) } : {}),
       }));
     if (!customerId) return setError("Select a customer");
     if (items.length === 0) return setError("Add at least one product");
@@ -608,11 +610,24 @@ function NewOrderModal({ customers, products, order, onClose, onCreated }) {
                       type="number"
                       step="0.01"
                       min="0"
-                      placeholder="Qty"
+                      placeholder={p ? unitName(p.unit) : "Qty"}
+                      aria-label={p ? `Quantity in ${unitName(p.unit)}` : "Quantity"}
                       value={l.quantity}
                       onChange={(e) => updateLine(i, { quantity: e.target.value })}
                       className="input w-16 px-2"
                     />
+                    {p?.packUnit && (
+                      <input
+                        type="number"
+                        step="1"
+                        min="0"
+                        placeholder={unitName(p.packUnit)}
+                        aria-label={`How many ${unitName(p.packUnit)}`}
+                        value={l.packQty || ""}
+                        onChange={(e) => updateLine(i, { packQty: e.target.value })}
+                        className="input w-16 px-2"
+                      />
+                    )}
                     <button type="button" onClick={() => removeLine(i)} className="text-gray-400 hover:text-red-500 dark:text-gray-500 dark:hover:text-red-400 shrink-0">
                       ✕
                     </button>

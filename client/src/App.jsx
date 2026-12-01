@@ -20,7 +20,8 @@ import Inventory from "./pages/Inventory";
 import Scan from "./pages/Scan";
 import Orders from "./pages/Orders";
 import Users from "./pages/Users";
-import Settings from "./pages/Settings";
+import SettingsLayout from "./pages/settings/SettingsLayout";
+import { CompanySettings, RegionalSettings, InvoiceSettings, InventorySettings, TaxesSettings } from "./pages/settings/SettingsPages";
 import InvoiceDesigner from "./pages/InvoiceDesigner";
 import Suppliers from "./pages/Suppliers";
 import Expenses from "./pages/Expenses";
@@ -141,7 +142,13 @@ export default function App() {
                 }
               />
               <Route path="/users" element={<AdminRoute><Users /></AdminRoute>} />
-              <Route path="/settings" element={<PermissionRoute anyOf={["settings.edit", "invoices.design"]}><Settings /></PermissionRoute>} />
+              <Route path="/settings" element={<PermissionRoute anyOf={["settings.edit", "invoices.design"]}><SettingsLayout /></PermissionRoute>}>
+                <Route path="company" element={<PermissionRoute perm="settings.edit"><CompanySettings /></PermissionRoute>} />
+                <Route path="regional" element={<PermissionRoute perm="settings.edit"><RegionalSettings /></PermissionRoute>} />
+                <Route path="invoices" element={<InvoiceSettings />} />
+                <Route path="inventory" element={<PermissionRoute perm="settings.edit"><InventorySettings /></PermissionRoute>} />
+                <Route path="taxes" element={<PermissionRoute perm="settings.edit"><TaxesSettings /></PermissionRoute>} />
+              </Route>
               <Route path="/settings/invoice" element={<PermissionRoute perm="invoices.design"><InvoiceDesigner /></PermissionRoute>} />
               <Route
                 path="/activity-log"

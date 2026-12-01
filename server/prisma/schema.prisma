@@ -174,6 +174,12 @@ model Product {
   barcode           String?
   taxable           Boolean  @default(true)
   color             String? // label color picked in the product form (a key such as "red"), null = automatic
+  // a second unit counted alongside the main one, e.g. main KG + BOX: "12 boxes, 289.4 kg"
+  packUnit          Unit?
+  packStock         Decimal  @default(0) @db.Decimal(10, 2)
+  // how this product's scale-printed labels are laid out (item code + weight in one barcode); null = none
+  // { prefix, itemCode, itemStart, itemLength, weightStart, weightLength, decimals, unit: "kg" | "lb" }
+  scaleLabel        Json?
   createdAt         DateTime @default(now())
   updatedAt         DateTime @updatedAt
 
@@ -215,6 +221,7 @@ model StockMovement {
   product   Product           @relation(fields: [productId], references: [id])
   type      StockMovementType
   quantity  Decimal           @db.Decimal(10, 2)
+  packQty   Decimal?          @db.Decimal(10, 2)
   reason    String?
   orderId   String?
   order     Order?            @relation(fields: [orderId], references: [id])
@@ -280,14 +287,15 @@ model Order {
 }
 
 model OrderItem {
-  id        String  @id @default(cuid())
+  id        String   @id @default(cuid())
   orderId   String
-  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   productId String
-  product   Product @relation(fields: [productId], references: [id])
-  quantity  Decimal @db.Decimal(10, 2)
-  unitPrice Decimal @db.Decimal(10, 2)
-  lineTotal Decimal @db.Decimal(10, 2)
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Decimal  @db.Decimal(10, 2)
+  packQty   Decimal? @db.Decimal(10, 2)
+  unitPrice Decimal  @db.Decimal(10, 2)
+  lineTotal Decimal  @db.Decimal(10, 2)
 }
 
 model Payment {
@@ -383,6 +391,7 @@ model Setting {
   // Admin-designed invoice layout (blocks, order, columns, colors). null = built-in default.
   invoiceLayout Json?
 
+  // No longer used: each product now has its own scale-label layout (Product.scaleLabel).
   // Variable-weight barcode parsing (scale-printed labels encoding an item
   // code + weight in one barcode, common for meat/deli). Positions are
   // 0-based digit offsets into the scanned code.

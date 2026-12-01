@@ -1,9 +1,11 @@
 const express = require("express");
+const { Prisma } = require("@prisma/client");
 const { z } = require("zod");
 const prisma = require("../lib/prisma");
 const { requireAuth, requirePermission, requireAnyPermission, requireFeature } = require("../middleware/auth");
 const { logActivity } = require("../lib/activityLog");
 const { resolveCategory } = require("../lib/categories");
+const { readScaleLabel } = require("../lib/scaleLabel");
 
 const router = express.Router();
 router.use(requireAuth);
@@ -38,6 +40,17 @@ function buildProductWhere(req) {
 router.get("/count", requireAnyPermission("products.view", "orders.create", "orders.edit", "inventory.view", "inventory.adjust", "reports.view"), async (req, res) => {
   const total = await prisma.product.count({ where: buildProductWhere(req) });
   res.json({ total });
+});
+
+// A scale-printed label (item code + weight): the product whose own label layout reads it
+router.get("/by-label/:code", requireAnyPermission("products.view", "orders.create", "orders.edit", "inventory.view", "inventory.adjust"), requireFeature("barcode"), async (req, res) => {
+  const code = String(req.params.code).trim();
+  const candidates = await prisma.product.findMany({ where: { active: true, NOT: { scaleLabel: { equals: Prisma.DbNull } } }, include: PRODUCT_INCLUDE });
+  for (const product of candidates) {
+    const read = readScaleLabel(code, product.scaleLabel);
+    if (read) return res.json({ product, ...read });
+  }
+  res.status(404).json({ error: "No product's scale label matches that code" });
 });
 
 // Matches the main barcode or any of the extra ones
@@ -78,6 +91,26 @@ const productSchema = z.object({
   costPrice: z.coerce.number().nonnegative(),
   sellingPrice: z.coerce.number().nonnegative(),
   stockQty: z.coerce.number().nonnegative().optional(),
+  // a second unit counted with the main one (e.g. boxes for a product sold by the kg)
+  packUnit: z
+    .enum(["KG", "BOX", "PIECE", "BAG", "CARTON"])
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? undefined : v || null)),
+  packStock: z.coerce.number().nonnegative().optional(),
+  scaleLabel: z
+    .object({
+      prefix: z.string().trim().max(5).regex(/^\d*$/, "The prefix is digits only").default(""),
+      itemCode: z.string().trim().min(1, "Enter the item code printed in the label").max(13).regex(/^\d+$/, "The item code is digits only"),
+      itemStart: z.coerce.number().int().min(0).max(30),
+      itemLength: z.coerce.number().int().min(1).max(13),
+      weightStart: z.coerce.number().int().min(0).max(30),
+      weightLength: z.coerce.number().int().min(1).max(8),
+      decimals: z.coerce.number().int().min(0).max(4),
+      unit: z.enum(["kg", "lb"]).default("kg"),
+    })
+    .nullable()
+    .optional(),
   lowStockThreshold: z.coerce.number().nonnegative().optional(),
   active: z.boolean().optional(),
   taxable: z.boolean().optional(),
@@ -142,10 +175,13 @@ router.post("/", requirePermission("products.create"), async (req, res) => {
   if (data.supplierId && !(await prisma.supplier.findUnique({ where: { id: data.supplierId } }))) {
     return res.status(400).json({ error: "Supplier not found" });
   }
+  if (data.scaleLabel === null) data.scaleLabel = Prisma.DbNull;
   if (data.storageAreaId && !(await prisma.storageArea.findUnique({ where: { id: data.storageAreaId } }))) {
     return res.status(400).json({ error: "Storage area not found" });
   }
 
+  if (data.packUnit && data.packUnit === data.unit) return res.status(400).json({ error: "The second unit must be different from the main unit" });
+  if (!data.packUnit) data.packStock = 0;
   const cleaned = cleanExtras(barcodes, data.barcode);
   if (cleaned.error) return res.status(400).json({ error: cleaned.error });
   const conflict = await findBarcodeConflict([data.barcode, ...cleaned.extras.map((e) => e.code)].filter(Boolean), null);
@@ -173,6 +209,7 @@ router.patch("/:id", requirePermission("products.edit"), async (req, res) => {
   if (data.supplierId && !(await prisma.supplier.findUnique({ where: { id: data.supplierId } }))) {
     return res.status(400).json({ error: "Supplier not found" });
   }
+  if (data.scaleLabel === null) data.scaleLabel = Prisma.DbNull;
   if (data.storageAreaId && !(await prisma.storageArea.findUnique({ where: { id: data.storageAreaId } }))) {
     return res.status(400).json({ error: "Storage area not found" });
   }
@@ -180,6 +217,10 @@ router.patch("/:id", requirePermission("products.edit"), async (req, res) => {
   const existing = await prisma.product.findUnique({ where: { id: req.params.id }, include: { barcodes: true } });
   if (!existing) return res.status(404).json({ error: "Product not found" });
 
+  const unit = data.unit ?? existing.unit;
+  const packUnit = data.packUnit !== undefined ? data.packUnit : existing.packUnit;
+  if (packUnit && packUnit === unit) return res.status(400).json({ error: "The second unit must be different from the main unit" });
+  if (data.packUnit === null) data.packStock = 0; // no second unit, nothing counted in it
   const primary = data.barcode !== undefined ? data.barcode : existing.barcode;
   let extras = null; // null = leave the current extras alone
   if (barcodes !== undefined) {

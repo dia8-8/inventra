@@ -58,6 +58,16 @@ async function createOrder({ customerId, items, discount = 0, deliveryFee = 0, n
       throw new OrderError(400, `Insufficient stock for ${product.name} (have ${Number(product.stockQty)}, need ${quantity})`);
     }
   }
+  // the second unit (boxes ...) when the order says how many
+  const packsNeeded = new Map();
+  for (const item of items) if (item.packQty) packsNeeded.set(item.productId, (packsNeeded.get(item.productId) || 0) + item.packQty);
+  for (const [productId, packs] of packsNeeded) {
+    const product = productMap.get(productId);
+    if (!product.packUnit) throw new OrderError(400, `${product.name} has no second unit`);
+    if (Number(product.packStock) < packs) {
+      throw new OrderError(400, `Insufficient stock for ${product.name} (have ${Number(product.packStock)} ${product.packUnit.toLowerCase()}, need ${packs})`);
+    }
+  }
 
   const special = await prisma.customerPrice.findMany({ where: { customerId, productId: { in: productIds } } });
   const specialMap = new Map(special.map((s) => [s.productId, Number(s.unitPrice)]));
@@ -65,7 +75,7 @@ async function createOrder({ customerId, items, discount = 0, deliveryFee = 0, n
   const lineItems = items.map((item) => {
     const product = productMap.get(item.productId);
     const unitPrice = item.unitPrice !== undefined ? item.unitPrice : specialMap.get(item.productId) ?? Number(product.sellingPrice);
-    return { productId: item.productId, quantity: item.quantity, unitPrice, lineTotal: unitPrice * item.quantity };
+    return { productId: item.productId, quantity: item.quantity, packQty: item.packQty || null, unitPrice, lineTotal: unitPrice * item.quantity };
   });
 
   const { subtotal, total, taxes, taxTotal } = await priceOrder({ lineItems, productMap, discount, deliveryFee });
@@ -95,12 +105,13 @@ async function createOrder({ customerId, items, discount = 0, deliveryFee = 0, n
     });
 
     for (const li of lineItems) {
-      await tx.product.update({ where: { id: li.productId }, data: { stockQty: { decrement: li.quantity } } });
+      await tx.product.update({ where: { id: li.productId }, data: { stockQty: { decrement: li.quantity }, ...(li.packQty ? { packStock: { decrement: li.packQty } } : {}) } });
       await tx.stockMovement.create({
         data: {
           productId: li.productId,
           type: "OUT",
           quantity: -li.quantity,
+          packQty: li.packQty ? -li.packQty : null,
           reason: `Order ${orderNumber}`,
           orderId: created.id,
           createdById: userId,

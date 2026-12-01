@@ -8,6 +8,7 @@ import { productColor, colorForCategory, groupByCategory } from "../lib/category
 import { useCategories } from "../lib/categories";
 import { useStorageAreas, reloadStorageAreas, kindOf, StorageIcon } from "../lib/storageAreas";
 import StorageManager from "../components/StorageManager";
+import { stockText, perPack, amount, unitName } from "../lib/units";
 
 const NOT_SET = "__none";
 const chip = (on) =>
@@ -23,7 +24,7 @@ export default function Inventory() {
   const [suppliers, setSuppliers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalProduct, setModalProduct] = useState(null);
-  const [form, setForm] = useState({ type: "IN", quantity: "", reason: "", supplierId: "" });
+  const [form, setForm] = useState({ type: "IN", quantity: "", packQty: "", reason: "", supplierId: "" });
   const [error, setError] = useState("");
   const categories = useCategories();
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -56,7 +57,7 @@ export default function Inventory() {
   }, []);
 
   function openMovement(product) {
-    setForm({ type: "IN", quantity: "", reason: "", supplierId: product.supplierId || "" });
+    setForm({ type: "IN", quantity: "", packQty: "", reason: "", supplierId: product.supplierId || "" });
     setError("");
     setModalProduct(product);
   }
@@ -64,7 +65,7 @@ export default function Inventory() {
   async function handleSubmit(e) {
     e.preventDefault();
     try {
-      await api.post("/inventory/movements", { productId: modalProduct.id, ...form, supplierId: form.supplierId || null });
+      await api.post("/inventory/movements", { productId: modalProduct.id, ...form, quantity: Number(form.quantity) || 0, packQty: modalProduct.packUnit && form.packQty !== "" ? Number(form.packQty) : null, supplierId: form.supplierId || null });
       notify.success(`Stock updated for ${modalProduct.name}`);
       setModalProduct(null);
       load();
@@ -148,7 +149,7 @@ export default function Inventory() {
           <div className="flex flex-wrap gap-2">
             {lowStock.map((p) => (
               <span key={p.id} className="text-xs bg-white dark:bg-gray-800 border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 px-2.5 py-1 rounded-full">
-                {p.name}: {p.stockQty} {p.unit.toLowerCase()}
+                {p.name}: {stockText(p)}
               </span>
             ))}
           </div>
@@ -268,7 +269,8 @@ export default function Inventory() {
                             )}
                           </div>
                           <div className={`text-sm font-semibold shrink-0 w-24 text-right ${isLow(p) ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-gray-100"}`}>
-                            {p.stockQty} {p.unit.toLowerCase()}
+                            {stockText(p)}
+                            {perPack(p) && <div className="text-[11px] font-normal text-gray-400 dark:text-gray-500">{perPack(p)}</div>}
                           </div>
                           {can("inventory.adjust") && !organizing && (
                             <button onClick={() => openMovement(p)} className="btn-soft btn-sm shrink-0 w-20 text-center">
@@ -329,7 +331,13 @@ export default function Inventory() {
             </div>
             <div className={`font-semibold shrink-0 ${Number(m.quantity) < 0 ? "text-red-600 dark:text-red-400" : "text-green-600 dark:text-green-400"}`}>
               {Number(m.quantity) > 0 ? "+" : ""}
-              {m.quantity}
+              {Number(m.quantity) ? amount(m.quantity, m.product.unit) : ""}
+              {m.packQty != null && Number(m.packQty) !== 0 && m.product.packUnit && (
+                <div className="text-xs font-medium">
+                  {Number(m.packQty) > 0 ? "+" : ""}
+                  {amount(m.packQty, m.product.packUnit)}
+                </div>
+              )}
             </div>
           </div>
         ))}
@@ -353,17 +361,26 @@ export default function Inventory() {
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                Quantity {form.type === "ADJUSTMENT" ? "(use negative to reduce)" : ""}
+                {modalProduct.packUnit ? unitName(modalProduct.unit) : "Quantity"} {form.type === "ADJUSTMENT" ? "(use negative to reduce)" : ""}
               </label>
               <input
                 type="number"
                 step="0.01"
-                required
+                required={!modalProduct.packUnit}
                 value={form.quantity}
                 onChange={(e) => setForm({ ...form, quantity: e.target.value })}
                 className="input w-full"
               />
             </div>
+            {modalProduct.packUnit && (
+              <div>
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  {unitName(modalProduct.packUnit)} {form.type === "ADJUSTMENT" ? "(use negative to reduce)" : ""}
+                </label>
+                <input type="number" step="1" value={form.packQty} onChange={(e) => setForm({ ...form, packQty: e.target.value })} className="input w-full" />
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">In stock now: {stockText(modalProduct)}. Fill in one or both.</p>
+              </div>
+            )}
             {form.type === "IN" && (
               <div>
                 <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Supplier</label>
